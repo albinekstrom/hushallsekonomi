@@ -66,7 +66,7 @@ def kor_webb(cfg: config.Config, port: int, dev: bool, fava: bool, oppna: bool =
     if huvudprocess:
         if fava:
             p = subprocess.Popen(
-                ["fava", "--host", "127.0.0.1", "--port", str(fava_port), str(cfg.rot / "main.beancount")],
+                [str(Path(sys.executable).with_name("fava")), "--host", "127.0.0.1", "--port", str(fava_port), str(cfg.rot / "main.beancount")],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
             atexit.register(p.terminate)
