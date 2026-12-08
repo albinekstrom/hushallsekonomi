@@ -1,0 +1,20 @@
+{% extends "bas.html" %}
+{% block titel %}Granska{% if ym %} {{ manadsnamn }}{% endif %}{% endblock %}
+{% block mainklass %}smal{% endblock %}
+{% block innehall %}
+<div class="verktygsrad">
+  <div class="framsteg"><span id="framsteg-text">Laddar …</span><div class="stapel"><div id="framsteg-stapel"></div></div></div>
+  <span class="knappgrupp">
+    {% if ym %}<a href="/manad/{{ ym }}">{{ manadsnamn|capitalize }}</a>{% endif %}
+    <button id="angra" disabled>Ångra <kbd>Z</kbd></button>
+  </span>
+</div>
+<div class="banner" id="banner" hidden>
+  <span id="banner-text"></span>
+  <button id="alla-sakra" class="primar"></button>
+</div>
+<div id="uppläsning" class="sr-only" aria-live="polite"></div>
+<div id="kortlek" class="kortlek"></div>
+<script>window.MANAD = {{ ym|tojson }}; window.PARTNER = {{ partner|tojson }}; window.DELNINGAR = {{ delningar|tojson }}; window.ANDRA = {{ andra|tojson }};</script>
+{% endblock %}
+{% block skript %}<script src="{{ url_for('static', filename='granska.js') }}"></script>{% endblock %}

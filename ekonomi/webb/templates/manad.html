@@ -1,0 +1,212 @@
+{% extends "bas.html" %}
+{% block titel %}{{ m.namn|capitalize }}{% endblock %}
+{% block innehall %}
+<div class="verktygsrad">
+  <span class="lage {{ 'klar' if m.stangd }}">
+    {% if m.stangd %}Stängd{% elif m.pagar %}Pågår · {{ m.klara }}/{{ m.uppgifter|length }}{% else %}{{ m.uppgifter|length - m.klara }} kvar{% endif %}
+  </span>
+  <nav class="knappgrupp" aria-label="Månader">
+    {% for x in m.lista %}
+    <a href="/manad/{{ x.ym }}" class="{{ 'vald' if x.ym == m.ym }} {{ 'stangd' if x.stangd }}" {{ 'aria-current=page' if x.ym == m.ym }}>{{ x.namn|capitalize }}</a>
+    {% endfor %}
+  </nav>
+</div>
+
+<div class="manad-rutnat">
+  <div>
+    <table class="trad">
+      <thead><tr><th>Att göra</th><th class="n">Status</th></tr></thead>
+    </table>
+    {% for u in m.uppgifter %}
+    <details class="steg {{ 'klar' if u.klar }}" id="steg-{{ u.id }}" {{ 'open' if (not u.klar or u.parkerade) and not m.stangd }}>
+      <summary><span class="bock" aria-hidden="true"></span><span class="steg-titel">{{ u.titel }}</span><span class="steg-status">{{ u.status }}</span></summary>
+      <div class="steg-innehall">
+
+      {% if u.id == "utdrag" %}
+        <table>
+          {% for k in u.konton if not k.manuellt %}
+          <tr>
+            <td>{{ k.namn }}</td><td class="n">{{ k.senaste }}</td>
+            <td class="n">
+              {% if k.klar and not k.manuell %}<span class="ok">klart</span>
+              {% elif k.manuell %}<button class="lank" data-marke="utdrag:{{ k.nyckel }}" data-pa="0">ångra ”inget mer”</button>
+              {% else %}<button class="dampad" data-marke="utdrag:{{ k.nyckel }}" data-pa="1" title="Inga fler transaktioner på kontot i {{ m.namn }}">Inget mer</button>{% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </table>
+        {% for k in u.konton if k.manuellt %}
+        <table class="manuellt">
+          <thead><tr><th colspan="2">{{ k.namn }}, inskrivet för hand</th><th class="n">SEK</th>
+            <th class="n">{% if k.klar %}<button class="lank" data-marke="utdrag:{{ k.nyckel }}" data-pa="0">ångra klart</button>{% endif %}</th></tr></thead>
+          <tbody>
+          {% for x in k.poster %}
+            <tr><td class="datum">{{ x.datum }}</td><td>{{ x.mottagare }}</td><td class="n">{{ x.belopp|sek(2) }}</td>
+              <td class="n">{% if x.granskad %}<span class="ok">granskad</span>{% else %}<button class="lank" data-ta-bort="{{ x.id }}">Ta bort</button>{% endif %}</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+        {% if not k.klar %}
+        <form class="manuell-form rad" data-konto="{{ k.nyckel }}">
+          <input type="date" name="datum" value="{{ [m.slut, idag()|todate]|min }}" min="{{ m.start }}" max="{{ m.slut }}" required aria-label="Datum">
+          <input type="text" name="mottagare" placeholder="Mottagare" required aria-label="Mottagare">
+          <input type="text" name="belopp" inputmode="decimal" placeholder="Belopp" required aria-label="Belopp, +200 för pengar in" class="belopp-falt">
+          <button class="dampad">Lägg till</button>
+          <button type="button" class="primar" data-marke="utdrag:{{ k.nyckel }}" data-pa="1">{{ k.namn }} klart för {{ m.namn.split()[0] }}</button>
+        </form>
+        {% endif %}
+        {% endfor %}
+        <label class="slapp" id="slapp">
+          <input type="file" id="filer" multiple accept=".csv,.xlsx" hidden>
+          Släpp kontoutdrag här eller klicka för att välja
+        </label>
+        <div class="rad">
+          <label for="konto-val">Konto</label>
+          <select id="konto-val"><option value="">känn igen automatiskt</option>
+            {% for k, n in bankval %}<option value="{{ k }}">{{ n }}</option>{% endfor %}</select>
+        </div>
+
+      {% elif u.id == "granska" %}
+        {% if u.antal %}<a class="knapp primar" href="/granska?manad={{ m.ym }}">Granska {{ u.antal }}</a>{% endif %}
+        {% if u.parkerade %}
+        <table>
+          <thead><tr><th colspan="2">Parkerade</th><th></th><th class="n">SEK</th><th></th></tr></thead>
+          {% for x in u.parkerade %}
+          <tr><td class="datum">{{ x.datum }}</td><td>{{ x.mottagare }}</td><td class="dampat">{{ x.anledning }}</td>
+            <td class="n">{{ x.belopp|sek(2) }}</td>
+            <td class="n"><button class="dampad" data-ta-upp="{{ x.id }}">Ta upp</button></td></tr>
+          {% endfor %}
+        </table>
+        {% endif %}
+        {% if u.auto %}
+        <details class="auto">
+          <summary>{{ u.auto|length }} bokförda automatiskt</summary>
+          <table>
+            {% for a in u.auto %}<tr><td class="datum">{{ a.datum }}</td><td>{{ a.mottagare }}</td><td>{{ a.konto }}</td><td class="n">{{ a.belopp }}</td></tr>{% endfor %}
+          </table>
+        </details>
+        {% endif %}
+
+      {% elif u.id == "uppfoljning" %}
+        {% if u.oppna %}
+        <table>
+          {% for f in u.oppna %}
+          <tr>
+            <td class="datum">{{ f.datum }}</td><td>{{ f.text or f.part }}{% if f.part and f.text %} <span class="tagg">{{ f.part }}</span>{% endif %}</td>
+            <td class="n">{{ f.belopp|sek(2) }}</td>
+            <td class="n knappar-rad"><button class="lank" data-vanta="{{ f.nyckel }}" title="Väntar på något, t.ex. en prövning eller en Swish senare. Hindrar inte att månaden stängs.">Väntar</button>
+              <button class="dampad" data-stang="{{ f.nyckel }}">Klar</button></td>
+          </tr>
+          {% endfor %}
+        </table>
+        {% endif %}
+        {% if u.vantar %}
+        <table>
+          <thead><tr><th colspan="2">Väntar</th><th></th><th class="n">SEK</th><th></th></tr></thead>
+          {% for f in u.vantar %}
+          <tr>
+            <td class="datum">{{ f.datum }}</td><td>{{ f.text or f.part }}</td><td class="dampat">{{ f.vantar }}</td>
+            <td class="n">{{ f.belopp|sek(2) }}</td>
+            <td class="n knappar-rad"><button class="lank" data-sluta-vanta="{{ f.nyckel }}">Väntar inte</button>
+              <button class="dampad" data-stang="{{ f.nyckel }}">Klar</button></td>
+          </tr>
+          {% endfor %}
+        </table>
+        {% endif %}
+        <form class="rad" id="ny-folj">
+          <input type="text" name="text" placeholder="Hotell acme 1200,50" required>
+          <button class="dampad">Lägg till</button>
+        </form>
+
+      {% elif u.id == "partner" %}
+        {% if u.summa %}
+        <table>
+          <tr><td>{{ s.andel }} % av delat</td><td class="n">{{ u.delat|sek(2) }}</td></tr>
+          <tr><td>{{ s.namn }} – egna köp</td><td class="n">{{ u.eget|sek(2) }}</td></tr>
+          <tr class="summa"><td>Summa</td><td class="n">{{ u.summa|sek(2) }}</td></tr>
+          <tr><td>Swishat i {{ m.namn.split()[0] }}</td><td class="n">{{ u.betalt|sek(2) }}</td></tr>
+        </table>
+        {% endif %}
+        {% if u.manuell %}<button class="lank" data-marke="partner" data-pa="0">ångra avräknad</button>
+        {% elif u.summa %}<button class="primar" data-marke="partner" data-pa="1">Avräknad</button>{% endif %}
+
+      {% elif u.id == "sparande" %}
+        {% if not u.klar %}<a class="knapp primar" href="/sparande">Fyll i sparandet</a>{% endif %}
+      {% endif %}
+      </div>
+    </details>
+    {% endfor %}
+
+    <div class="stang">
+      {% if m.stangd %}
+        <button class="lank" data-marke="stängd" data-pa="0">Öppna {{ m.namn }} igen</button>
+      {% else %}
+        <button class="primar" id="stang-manad" data-ym="{{ m.ym }}" {{ '' if m.kan_stangas else 'disabled' }}
+          title="{{ 'Sparar och pushar till GitHub' if m.kan_stangas else ('Månaden pågår' if m.pagar else 'Alla steg måste vara klara') }}">Stäng {{ m.namn }}</button>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="sido">
+    <table>
+      <thead><tr><th></th><th class="n">{{ m.namn.split()[0]|capitalize }}</th><th class="n">Snitt</th></tr></thead>
+      <tbody>
+      {% for k, namn in [("ink", "Inkomster"), ("utg", "Utgifter"), ("netto", "Netto"), ("spar", "Sparande")] %}
+        {% set v, medel = m.siffror[k] %}
+        <tr class="{{ 'summa' if k == 'netto' }}"><td>{{ namn }}</td><td class="n {{ 'neg' if v < 0 }}">{{ v|sek }}</td><td class="n dampat">{{ medel|sek }}</td></tr>
+      {% endfor %}
+      {% if m.ejgranskat %}<tr class="ejgranskat"><td>Ej granskat</td><td class="n">{{ m.ejgranskat|sek }}</td><td></td></tr>{% endif %}
+      </tbody>
+    </table>
+
+    {% if m.topp %}
+    <table>
+      <thead><tr><th>Rörliga utgifter</th><th class="n">{{ m.namn.split()[0]|capitalize }}</th><th class="n">Snitt</th></tr></thead>
+      <tbody>
+      {% for namn, v, medel in m.topp %}
+        <tr><td><a href="/kassabok">{{ namn }}</a></td><td class="n">{{ v|sek }}</td><td class="n dampat">{{ medel|sek }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+
+    <table>
+      <thead><tr><th>Fordringar</th><th class="n">SEK</th></tr></thead>
+      <tbody>
+        {% if s.namn %}<tr><td>{{ s.namn }}</td><td class="n">{{ s.saldo|sek(2) }}</td></tr>{% endif %}
+        {% for f in foretag %}<tr><td>{{ f.namn }}</td><td class="n">{{ f.saldo|sek(2) }}</td></tr>{% endfor %}
+      </tbody>
+    </table>
+
+    {% for f in foretag if f.oppna %}
+    <div>
+    <table>
+      <thead><tr><th colspan="2">Utlägg {{ f.namn }}, ej ersatta</th><th class="n">SEK</th></tr></thead>
+      <tbody>
+      {% for o in f.oppna %}
+        <tr><td class="datum">{{ o.datum }}</td><td>{{ o.mottagare }}{% if o.prel %} <span class="tagg gul">prel.</span>{% endif %}</td><td class="n">{{ o.belopp|sek(2) }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <details class="auto kvitta">
+      <summary>Kvitta mot en utgift som {{ f.namn|lower if f.nyckel == "andra" else f.namn }} betalat åt dig</summary>
+      <form class="kvitta-form" data-fordran="{{ f.nyckel }}">
+        <input type="text" name="beskrivning" placeholder="Vad, t.ex. Middag Pelle betalade" required aria-label="Beskrivning">
+        <div class="rad">
+          <input type="date" name="datum" value="{{ [m.slut, idag()|todate]|min }}" required aria-label="Datum">
+          <input type="text" name="belopp" inputmode="decimal" placeholder="Belopp" required aria-label="Belopp" class="belopp-falt">
+        </div>
+        <div class="rad">
+          <select name="konto" required aria-label="Kategori"><option value="">Kategori</option>
+            {% for k in kategorier %}<option value="{{ k.konto }}">{{ k.namn }}</option>{% endfor %}</select>
+          <select name="delning" aria-label="Delning"><option value="privat">Privat</option><option value="delat">Delat 60/40</option></select>
+          <button class="dampad">Kvitta</button>
+        </div>
+      </form>
+    </details>
+    </div>
+    {% endfor %}
+
+  </div>
+</div>
+{% endblock %}

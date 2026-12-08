@@ -1,0 +1,44 @@
+{% extends "bas.html" %}
+{% block titel %}Transaktioner {{ namn }}{% endblock %}
+{% block innehall %}
+<div class="verktygsrad">
+  <input type="search" id="filter" placeholder="Filtrera (/)" aria-label="Filtrera transaktioner" class="filter">
+  <nav class="knappgrupp" aria-label="Månader">
+    {% for x in lista %}<a href="/transaktioner/{{ x.ym }}" class="{{ 'vald' if x.ym == ym }}">{{ x.namn|capitalize }}</a>{% endfor %}
+  </nav>
+</div>
+<table class="transaktioner">
+  <thead><tr><th>Datum</th><th>Mottagare</th><th>Kategori</th><th>Delning</th><th>Konto</th><th class="n">SEK</th><th></th></tr></thead>
+  <tbody>
+  {% for r in rader %}
+    <tr data-href="/granska?andra={{ r.id }}&manad={{ ym }}" tabindex="0" class="{{ r.status }}">
+      <td class="datum">{{ r.datum }}</td>
+      <td>{{ r.mottagare }}{% if r.notering %} <span class="dampat">· {{ r.notering }}</span>{% endif %}</td>
+      <td>{% if r.kategori and r.kategori != "Okategoriserat" %}<span class="{{ 'pos' if r.inkomst }}">{{ r.kategori }}</span>{% endif %}
+        {% if r.status == "ogranskad" %}<span class="tagg gul">ogranskad</span>{% elif r.status == "parkerad" %}<span class="tagg gul">parkerad</span>{% endif %}</td>
+      <td class="dampat">{{ r.delning if r.delning != "Privat" }}</td>
+      <td class="dampat">{{ r.bank }}</td>
+      <td class="n {{ 'pos' if r.belopp > 0 }}">{{ r.belopp|sek(2) }}</td>
+      <td class="n"><a href="/granska?andra={{ r.id }}&manad={{ ym }}">Ändra</a></td>
+    </tr>
+  {% else %}
+    <tr><td colspan="7" class="dampat">Inga transaktioner i {{ namn }}.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}
+{% block skript %}<script>
+const filter = document.getElementById("filter");
+const rader = [...document.querySelectorAll("table.transaktioner tbody tr[data-href]")];
+filter.oninput = () => {
+  const q = filter.value.trim().toLowerCase();
+  rader.forEach((r) => (r.hidden = q && !r.textContent.toLowerCase().includes(q)));
+};
+document.addEventListener("keydown", (e) => {
+  if (e.key === "/" && document.activeElement !== filter) { e.preventDefault(); filter.focus(); }
+});
+rader.forEach((r) => {
+  r.onclick = (e) => { if (!e.target.closest("a")) location.href = r.dataset.href; };
+  r.onkeydown = (e) => { if (e.key === "Enter") location.href = r.dataset.href; };
+});
+</script>{% endblock %}

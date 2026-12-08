@@ -1,0 +1,26 @@
+{% extends "bas.html" %}
+{% block titel %}Inställningar{% endblock %}
+{% block innehall %}
+<section class="installningar">
+  {% if forsta %}
+  <h2>Välkommen!</h2>
+  <p class="forklaring">Innan du börjar: använder du appen själv, eller delar du utgifter med någon annan (sambo, vän …)?
+    Det styr vilka delningar du kan välja i Granska och om månaden får ett steg för att avräkna. Du kan ändra det senare.</p>
+  {% else %}
+  <h2>Dela utgifter</h2>
+  <p class="forklaring">Avmarkera om du bara har egna utgifter.</p>
+  {% endif %}
+
+  <form id="installningar-form" class="installningar-form">
+    <label class="kryss"><input type="checkbox" name="har_partner" {{ 'checked' if p or forsta }}> Jag delar utgifter med någon annan</label>
+    <div id="partner-falt" class="partner-falt">
+      <label>Vem?<input type="text" name="namn" value="{{ p.namn if p else '' }}" autocomplete="off"></label>
+      <label>Dennes andel av delade utgifter<span class="rad"><input type="number" name="andel" min="1" max="99" step="1" value="{{ andel }}"> %</span></label>
+      <label>Konto för det hen är skyldig dig<input type="text" name="konto" value="{{ p.konto if p else '' }}"
+        placeholder="Tillgångar:Fordringar:Namn" data-ursprung="{{ p.konto if p else '' }}"></label>
+      <p class="dampat liten" id="konto-varning" hidden>Byter du konto ligger tidigare saldo kvar på det gamla kontot.</p>
+    </div>
+    <button class="primar">{{ 'Kom igång' if forsta else 'Spara' }}</button>
+  </form>
+</section>
+{% endblock %}

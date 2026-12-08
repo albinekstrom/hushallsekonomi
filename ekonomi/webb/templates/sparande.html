@@ -1,0 +1,38 @@
+{% extends "bas.html" %}
+{% block titel %}Sparande{% endblock %}
+{% block innehall %}
+<section>
+  <h2>Ny ögonblicksbild</h2>
+  <form id="spar-form" class="spar-form">
+    <label>Datum<input type="date" name="datum" value="{{ idag() }}" required></label>
+    {% for p in sp.poster %}
+    <label>{{ p }}<input type="text" inputmode="decimal" data-post="{{ p }}" value="{{ '%.0f'|format(sp.senaste[p]) if p in sp.senaste else '' }}"></label>
+    {% endfor %}
+    <label class="bred">Notering<input type="text" name="notering"></label>
+    <button class="primar">Spara</button>
+  </form>
+</section>
+
+{% if sp.graf|length > 1 %}
+<section>
+  <h2>Nettoförmögenhet</h2>
+  <p class="forklaring"><span class="linje heldragen"></span>Netto <b id="graf-netto"></b><span class="linje streckad"></span>Tillgångar</p>
+  <svg id="graf" viewBox="0 0 800 220" role="img" aria-label="Nettoförmögenhet över tid"></svg>
+  <script>window.SPARGRAF = {{ sp.graf|tojson }};</script>
+</section>
+{% endif %}
+
+<section class="rulla">
+<table>
+  <thead><tr><th>Datum</th>{% for p in sp.poster %}<th class="n">{{ p }}</th>{% endfor %}<th class="n">Tillgångar</th><th class="n">Netto</th><th class="n">Förändring</th><th></th></tr></thead>
+  <tbody>
+  {% for r in sp.rader %}
+  <tr><td class="datum">{{ r.datum }}</td>{% for p in sp.poster %}<td class="n">{{ r.v.get(p)|sek }}</td>{% endfor %}
+    <td class="n">{{ r.tillg|sek }}</td><td class="n"><b>{{ r.netto|sek }}</b></td>
+    <td class="n {{ 'neg' if r.forandring is not none and r.forandring < 0 else 'pos' }}">{% if r.forandring is not none %}{{ '+' if r.forandring > 0 }}{{ r.forandring|sek }}{% endif %}</td>
+    <td class="dampat notering">{{ r.notering }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</section>
+{% endblock %}

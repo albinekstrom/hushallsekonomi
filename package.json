@@ -1,0 +1,9 @@
+{
+  "name": "ekonomi",
+  "private": true,
+  "scripts": {
+    "dev": "uv run ekonomi dev",
+    "start": "uv run ekonomi start",
+    "test": "uv run pytest -q"
+  }
+}

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block titel %}Hushåll{% endblock %} · Hushållsekonomi</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='4' fill='%230065a3'/><path d='M9 21V11h8M9 16h6M9 21h8' stroke='white' stroke-width='2.6' fill='none' stroke-linecap='round'/></svg>">
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+</head>
+<body>
+<header class="topp">
+  <a class="logga" href="/">Hushållsekonomi</a>
+  <span class="brodsmula" aria-hidden="true">›</span>
+  <h1>{{ self.titel() }}</h1>
+</header>
+<div class="ram">
+  <aside class="sidomeny">
+    <nav>
+      <a href="/" class="{{ 'aktiv' if sida == 'manad' }}">Månad</a>
+      <a href="/granska" class="{{ 'aktiv' if sida == 'granska' }}">Granska{% if antal_granska %}<span class="bricka">{{ antal_granska }}</span>{% endif %}</a>
+      <a href="/transaktioner" class="{{ 'aktiv' if sida == 'transaktioner' }}">Transaktioner</a>
+      <a href="/kassabok" class="{{ 'aktiv' if sida == 'kassabok' }}">Kassabok</a>
+      <a href="/sparande" class="{{ 'aktiv' if sida == 'sparande' }}">Sparande</a>
+      <a href="/installningar" class="{{ 'aktiv' if sida == 'installningar' }}">Inställningar</a>
+    </nav>
+    {% if fava_url %}
+    <nav>
+      <a href="{{ fava_url }}" target="_blank">Rapporter <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3h7v7M13 3L4 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+    </nav>
+    {% endif %}
+    {% if git %}
+    <div class="git-ruta">
+      {% if git.andrade %}
+      <button class="primar" data-git="{{ 1 if git.remote else 0 }}" data-meddelande="Bokföring vecka {{ vecka }}"
+        title="Committar alla ändringar{{ ' och pushar till GitHub' if git.remote }}">Spara{{ ' + push' if git.remote }}</button>
+      <small>{{ git.andrade|length }} {{ 'ändring' if git.andrade|length == 1 else 'ändringar' }} sedan {{ git.senaste or 'start' }}</small>
+      {% else %}
+      <small>Allt sparat {{ git.senaste }}</small>
+      {% endif %}
+    </div>
+    {% endif %}
+  </aside>
+  <main class="{% block mainklass %}{% endblock %}">
+    {% if fel %}
+    <div class="varning">Bokföringen har {{ fel|length }} fel: {{ fel[0].message }}{% if fel[0].source %} ({{ fel[0].source.filename.split('/')[-1] }}:{{ fel[0].source.lineno }}){% endif %}</div>
+    {% endif %}
+    <div id="status" class="status" role="status" aria-live="polite" hidden></div>
+    {% block innehall %}{% endblock %}
+  </main>
+</div>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+{% block skript %}{% endblock %}
+</body>
+</html>
