@@ -1,12 +1,22 @@
 {% extends "bas.html" %}
 {% block titel %}Kassabok {{ kb.ar0 % 100 }}/{{ (kb.ar0 + 1) % 100 }}{% endblock %}
 {% block innehall %}
+{% set q = '&visa=' ~ kb.visa ~ ('&hela=1' if kb.hela else '') %}
 <div class="verktygsrad">
-  <span></span>
+  <span style="display:inline-flex; gap:1rem; flex-wrap:wrap">
+    <nav class="knappgrupp" aria-label="Visa">
+      {% for v, n in [('alla', 'Alla'), ('delat', 'Delade'), ('privat', 'Privata')] %}
+      <a href="?ar={{ kb.ar0 }}&visa={{ v }}{{ '&hela=1' if kb.hela }}" class="{{ 'vald' if kb.visa == v }}">{{ n }}</a>{% endfor %}
+    </nav>
+    <nav class="knappgrupp" aria-label="Belopp för delade köp">
+      <a href="?ar={{ kb.ar0 }}&visa={{ kb.visa }}" class="{{ 'vald' if not kb.hela }}" title="Delade köp räknas med din andel (Inställningar)">Min del</a>
+      <a href="?ar={{ kb.ar0 }}&visa={{ kb.visa }}&hela=1" class="{{ 'vald' if kb.hela }}" title="Delade köp räknas med hela beloppet">Hela beloppet</a>
+    </nav>
+  </span>
   <nav class="knappgrupp" aria-label="Bokföringsår">
-    <a href="?ar={{ kb.ar0 - 1 }}">{{ (kb.ar0 - 1) % 100 }}/{{ kb.ar0 % 100 }}</a>
+    <a href="?ar={{ kb.ar0 - 1 }}{{ q }}">{{ (kb.ar0 - 1) % 100 }}/{{ kb.ar0 % 100 }}</a>
     <a class="vald" aria-current="page">{{ kb.ar0 % 100 }}/{{ (kb.ar0 + 1) % 100 }}</a>
-    <a href="?ar={{ kb.ar0 + 1 }}">{{ (kb.ar0 + 1) % 100 }}/{{ (kb.ar0 + 2) % 100 }}</a>
+    <a href="?ar={{ kb.ar0 + 1 }}{{ q }}">{{ (kb.ar0 + 1) % 100 }}/{{ (kb.ar0 + 2) % 100 }}</a>
   </nav>
 </div>
 <section class="rulla">
@@ -17,8 +27,10 @@
     <tr class="grupp"><td colspan="15">{{ titel }}</td></tr>
     {% for r in rader %}
     <tr class="{{ r.klass }}"><td>{{ r.namn }}</td>
-      {% for v in r.v %}<td class="n {{ 'neg' if v < 0 }}">{{ v|sek if v else '' }}</td>{% endfor %}
-      <td class="n">{{ r.tot|sek }}</td><td class="n dampat">{{ r.medel|sek }}</td></tr>
+      {% for v in r.v %}<td class="n {{ 'neg' if v < 0 }}">{% if v and r.konto %}<a class="cell" title="Visa posterna"
+        href="/transaktioner?fran={{ kb.ym[loop.index0] }}&till={{ kb.ym[loop.index0] }}&kategori={{ r.konto|urlencode }}{{ '&delning=' ~ kb.visa if kb.visa != 'alla' }}">{{ v|sek }}</a>{% else %}{{ v|sek if v else '' }}{% endif %}</td>{% endfor %}
+      <td class="n">{% if r.konto %}<a class="cell" title="Visa posterna"
+        href="/transaktioner?fran={{ kb.ym[0] }}&till={{ kb.ym[11] }}&kategori={{ r.konto|urlencode }}{{ '&delning=' ~ kb.visa if kb.visa != 'alla' }}">{{ r.tot|sek }}</a>{% else %}{{ r.tot|sek }}{% endif %}</td><td class="n dampat">{{ r.medel|sek }}</td></tr>
     {% endfor %}
   </tbody>
   {% endfor %}

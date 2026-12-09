@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import datetime as dt
 import hashlib
 import re
@@ -16,6 +17,7 @@ from beancount import loader
 from . import bok, config
 from .forslag import OKATEGORISERAT, delning_av, motor
 
+EXCELPOSTER = "excelposter.csv"  # historik/: varje tal i Excel-kassabokens formler, se excel.skriv_excelposter
 MANADER = ["jul", "aug", "sep", "okt", "nov", "dec", "jan", "feb", "mar", "apr", "maj", "jun"]
 MANADSNAMN = ["januari", "februari", "mars", "april", "maj", "juni", "juli",
               "augusti", "september", "oktober", "november", "december"]
@@ -46,8 +48,7 @@ def delningar(cfg) -> list[tuple[str, str]]:
     """Privat, delat och partnerns (om en partner är inställd) + ett val per fordran i ekonomi.yaml, t.ex. företag."""
     ut = [("privat", "Privat")]
     if p := cfg.partner:
-        mitt = round((1 - p.andel) * 100)
-        ut += [("delat", f"Delat {mitt}/{100 - mitt}"), ("partner", p.genitiv)]
+        ut += [("delat", "Delat"), ("partner", p.genitiv)]
     return ut + [(k, cfg.delning.get(k, k).split(" (")[0]) for k in cfg.fordringar]
 
 
@@ -116,7 +117,7 @@ class Bok:
     # ------------------------------------------------------------ laddning
     def _filer(self) -> list[Path]:
         return sorted([*self.rot.glob("*.beancount"), *self.rot.glob("*/*.beancount"),
-                       *self.rot.glob("*.yaml"), self.rot / "historik" / "lardata.csv"])
+                       *self.rot.glob("*.yaml"), self.rot / "historik" / "lardata.csv", self.rot / "historik" / EXCELPOSTER])
 
     def ladda(self, tvinga: bool = False) -> None:
         with self._lock:
@@ -127,6 +128,7 @@ class Bok:
             self.entries, self.fel, _ = loader.load_file(str(self.rot / "main.beancount"))
             self._stampel = stampel
             self._motor = None
+            self._excel = None
 
     def spara_partner(self, namn: str, andel_procent, konto: str = "") -> None:
         """Ställer in (eller tar bort) partnern i ekonomi.yaml och öppnar fordringskontot om det saknas."""
@@ -447,10 +449,26 @@ class Bok:
                 bok.ta_bort_meta(Path(e.meta["filename"]), e.meta["lineno"], nyckel)
             self.ladda(tvinga=True)
 
-    def transaktioner(self, ym: str) -> list[dict]:
-        """Alla transaktioner i månaden, för listan där man kan ändra i efterhand."""
-        start, slut = self.granser(ym)
+    def excelposter(self) -> list[dict]:
+        """De enskilda posterna från Excel-kassaboken (utan mottagare). Tom lista om filen saknas."""
+        if self._excel is None:
+            f = self.rot / "historik" / EXCELPOSTER
+            self._excel = []
+            if f.exists():
+                with f.open(encoding="utf-8") as fh:
+                    for r in csv.DictReader(fh):
+                        self._excel.append({**r, "datum": dt.date.fromisoformat(r["datum"]), "belopp": Decimal(r["belopp"]),
+                                            "min_del": Decimal(r.get("min_del") or r["belopp"])})
+        return self._excel
+
+    def transaktioner(self, fran: str, till: str | None = None, delning: str = "", kategori: str = "", konto: str = "") -> list[dict]:
+        """Transaktioner från månad fran till och med till, för listan där man kan söka och ändra i efterhand.
+        Tiden före appen kommer från Excel-kassaboken: en rad per tal i formlerna, utan mottagare och inte ändringsbar.
+        Filter: delning (privat|delat|partner|…), kategori (konto) och konto (bankkontots namn eller 'Excel')."""
+        start, slut = self.granser(fran)[0], self.granser(till or fran)[1]
         bk = self.bankkonton()
+        namn = dict(delningar(self.cfg))
+        pk = self.cfg.partner.konto if self.cfg.partner else None
         ut = []
         for e in self.tx():
             if not start <= e.date <= slut or "id" not in e.meta:
@@ -458,15 +476,30 @@ class Bok:
             bp = self.bankpost(e)
             ovr = [(p.account, p.units.number) for p in e.postings if p is not bp]
             res = delning_av(ovr, self.cfg) or ("", "privat")
-            pk = self.cfg.partner.konto if self.cfg.partner else None
-            kat = [etikett(k) for k, _ in ovr if k != pk]
+            konton = [k for k, _ in ovr if k != pk]
             ut.append({"id": e.meta["id"], "datum": e.date, "mottagare": e.payee or e.meta.get("text", ""),
-                       "kategori": " + ".join(dict.fromkeys(kat)), "inkomst": any(k.startswith("Inkomster") for k, _ in ovr),
-                       "delning": dict(delningar(self.cfg)).get(res[1], ""), "bank": bk.get(bp.account, ""),
+                       "kategori": " + ".join(dict.fromkeys(etikett(k) for k in konton)), "konton": konton,
+                       "inkomst": any(k.startswith("Inkomster") for k, _ in ovr),
+                       "delning_nyckel": res[1], "delning": namn.get(res[1], ""), "bank": bk.get(bp.account, ""),
                        "belopp": bp.units.number, "status": "parkerad" if e.meta.get("parkerad")
                        else "ogranskad" if e.flag == bok.FLAGGA_GRANSKA else "regel" if e.meta.get("bokford") == "regel" else "",
                        "notering": e.narration or e.meta.get("uppfoljning", "")})
-        return sorted(ut, key=lambda r: (r["datum"], r["mottagare"]), reverse=True)
+        for x in self.excelposter():
+            if start <= x["datum"] <= slut:
+                partner = x["delning"] == "partner"
+                ut.append({"id": None, "datum": x["datum"], "mottagare": "Okänd", "kategori": "" if partner else etikett(x["konto"]),
+                           "konton": [] if partner else [x["konto"]], "inkomst": x["konto"].startswith("Inkomster"),
+                           "delning_nyckel": x["delning"], "delning": namn.get(x["delning"], x["delning"]), "bank": "Excel",
+                           "belopp": x["belopp"], "status": "excel", "notering": x["kalla"]})
+        ut = [r for r in ut if (not delning or r["delning_nyckel"] == delning) and (not kategori or kategori in r["konton"])
+              and (not konto or r["bank"] == konto)]
+        return sorted(ut, key=lambda r: (r["datum"], r["id"] is not None, r["mottagare"]), reverse=True)
+
+    def forsta_manad(self) -> str:
+        """Första månaden det finns något att visa, Excel-tiden inräknad."""
+        d = min([x["datum"] for x in self.excelposter()] + [k.start for k in self.cfg.konton.values() if k.start],
+                default=None)
+        return d.strftime("%Y-%m") if d else self.aktuell_manad()
 
     def parkerade(self) -> list[dict]:
         return [{"id": e.meta["id"], "datum": e.date, "mottagare": e.payee or e.meta.get("text", ""),
@@ -666,24 +699,59 @@ class Bok:
             self.ladda(tvinga=True)
 
     # ------------------------------------------------------------ kassabok
-    def kassabok(self, ar0: int) -> dict:
+    def kassabok(self, ar0: int, visa: str = "alla", hela: bool = False) -> dict:
+        """visa: alla | delat (bara delade köp) | privat (allt utom delade köp).
+        hela: delade köp med hela beloppet i stället för din del."""
         start, slut = dt.date(ar0, 7, 1), dt.date(ar0 + 1, 7, 1)
         partner_k = self.cfg.partner.konton if self.cfg.partner else set()
         noll = lambda: [Decimal(0)] * 12  # noqa: E731
         rader: dict[str, list[Decimal]] = defaultdict(noll)
-        s = {k: noll() for k in ("ink", "fast", "rorligt", "sparande", "delat", "partner", "ejgranskat")}
+        s = {k: noll() for k in ("ink", "fast", "rorligt", "sparande", "delat", "partner", "eget", "ejgranskat")}
         prel = [False] * 12
+        # Excel-tiden: de enskilda posterna (historik/excelposter.csv) i stället för månadssummorna, så att
+        # delat och privat går att skilja åt. De summerar till samma belopp som #historik-transaktionerna.
+        excel = self.excelposter()
+        for x in excel:
+            if not (start <= x["datum"] < slut):
+                continue
+            i = (x["datum"].year - ar0) * 12 + x["datum"].month - 7
+            a, d, hel, min_ = x["konto"], x["delning"], -x["belopp"], -x["min_del"]
+            if d == "partner":
+                if visa != "delat":
+                    s["eget"][i] += hel
+                continue
+            if (visa == "delat") != (d == "delat"):
+                if visa != "alla":
+                    continue
+            if a.startswith("Inkomster"):
+                rader[a][i] -= hel
+                s["ink"][i] -= hel
+                continue
+            n = hel if hela else min_
+            rader[a][i] += n
+            s["fast" if a.startswith("Utgifter:Fast") else "rorligt"][i] += n
+            if d == "delat":
+                s["delat"][i] += hel
+                s["partner"][i] += hel - min_
         for e in self.tx():
-            if not (start <= e.date < slut):
+            if not (start <= e.date < slut) or (excel and "historik" in e.tags):
                 continue
             i = (e.date.year - ar0) * 12 + e.date.month - 7
             prel[i] |= e.flag == bok.FLAGGA_GRANSKA
             if e.meta.get("parkerad") and e.flag == bok.FLAGGA_GRANSKA:
                 s["ejgranskat"][i] -= self.bankpost(e).units.number
                 continue
+            partner_del = sum((p.units.number for p in e.postings if p.account in partner_k and p.units.number > 0), Decimal(0))
+            delad = bool(partner_del) and any(p.account.startswith("Utgifter") for p in e.postings)
+            if (visa == "delat" and not delad) or (visa == "privat" and delad):
+                continue
+            utg_min = sum((p.units.number for p in e.postings if p.account.startswith("Utgifter")), Decimal(0))
+            skala = (utg_min + partner_del) / utg_min if hela and delad and utg_min else Decimal(1)
             partner_del = utg = Decimal(0)
             for p in e.postings:
                 a, n = p.account, p.units.number
+                if a.startswith("Utgifter"):
+                    n = n * skala
                 if a == OKATEGORISERAT:  # ogranskat och okänt: hålls utanför summorna
                     s["ejgranskat"][i] += n
                 elif a.startswith("Inkomster"):
@@ -697,34 +765,38 @@ class Bok:
                     s["sparande"][i] += n
                 elif a in partner_k and n > 0:
                     partner_del += n
-            s["partner"][i] += partner_del
+            s["partner" if utg else "eget"][i] += partner_del  # utan utgift: partnerns egna köp som du lade ut för
             if partner_del and utg:
-                s["delat"][i] += utg + partner_del
+                s["delat"][i] += utg if skala != 1 else utg + partner_del  # med hela beloppet är partnerns del redan i utg
         rader.pop(OKATEGORISERAT, None)
         ordning = [k["konto"] for k in self.kategorier()]
         ordning = [k for k in ordning if k in rader] + sorted(k for k in rader if k not in ordning)
         tot = [s["fast"][i] + s["rorligt"][i] for i in range(12)]
 
-        def rad(namn, v, klass=""):
+        def rad(namn, v, klass="", konto=""):
             aktiva = [x for x in v if x]
-            return {"namn": namn, "v": v, "tot": sum(v), "medel": sum(v) / len(aktiva) if aktiva else 0, "klass": klass}
+            return {"namn": namn, "v": v, "tot": sum(v), "medel": sum(v) / len(aktiva) if aktiva else 0, "klass": klass, "konto": konto}
 
         return {
-            "ar0": ar0, "manader": MANADER, "prel": prel,
+            "ar0": ar0, "manader": MANADER, "prel": prel, "visa": visa, "hela": hela,
+            "ym": [f"{ar0 + (i + 6) // 12}-{(i + 6) % 12 + 1:02d}" for i in range(12)],
             "ejgranskat": rad("Ej granskat (räknas inte med)", s["ejgranskat"], "ejgranskat"),
             "grupper": [
-                ("Inkomster", [rad(etikett(k), rader[k]) for k in ordning if k.startswith("Inkomster")]),
-                ("Fasta utgifter", [rad(etikett(k), rader[k]) for k in ordning if k.startswith("Utgifter:Fast")]),
-                ("Rörliga utgifter", [rad(etikett(k), rader[k]) for k in ordning
+                ("Inkomster", [rad(etikett(k), rader[k], konto=k) for k in ordning if k.startswith("Inkomster")]),
+                ("Fasta utgifter", [rad(etikett(k), rader[k], konto=k) for k in ordning if k.startswith("Utgifter:Fast")]),
+                ("Rörliga utgifter", [rad(etikett(k), rader[k], konto=k) for k in ordning
                                       if k.startswith("Utgifter") and not k.startswith("Utgifter:Fast")
                                       and k != OKATEGORISERAT]),
                 ("Summa", [
                     rad("Totala intäkter", s["ink"], "summa"),
-                    rad("Totala utgifter (min del)", tot, "summa"),
+                    rad("Totala utgifter (hela delade belopp)" if hela else "Totala utgifter (min del)", tot, "summa"),
                     rad("Nettointäkt", [s["ink"][i] - tot[i] for i in range(12)], "netto"),
                     rad("Sparande", s["sparande"]),
                     *([rad("Delade utgifter (totalt)", s["delat"]),
-                       rad(f"{self.cfg.partner.genitiv} andel", s["partner"])] if self.cfg.partner else []),
+                       rad(f"{self.cfg.partner.genitiv} andel av delat", s["partner"]),
+                       rad(f"{self.cfg.partner.genitiv} egna köp (du lade ut)", s["eget"]),
+                       rad(f"{self.cfg.partner.namn} totalt att betala", [s["partner"][i] + s["eget"][i] for i in range(12)], "summa")]
+                     if self.cfg.partner else []),
                 ]),
             ],
         }
@@ -821,7 +893,7 @@ class Bok:
 
     def manader(self, idag: dt.date | None = None) -> list[dict]:
         idag = idag or dt.date.today()
-        forsta = min(k.start for k in self.cfg.konton.values())
+        forsta = min((k.start for k in self.cfg.konton.values() if k.start), default=idag)
         marken = self._marken()
         ut, d = [], forsta.replace(day=1)
         while d <= idag:

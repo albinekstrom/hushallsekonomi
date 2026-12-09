@@ -2,6 +2,7 @@
 
 Skapar:
   historik/kassabok-YYZZ.beancount  månadssummor per kategori (#historik)
+  historik/excelposter.csv          varje tal i formlerna som en egen post (för Transaktioner)
   historik/lardata.csv              köp som kunnat matchas mot formlerna -> exempel för förslagen
   sparande.beancount                Sparande-bladet
   uppfoljning.beancount             anteckningar under senaste månaden
@@ -9,6 +10,7 @@ Skapar:
 
 from __future__ import annotations
 
+import ast
 import calendar
 import csv
 import datetime as dt
@@ -18,6 +20,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import openpyxl
+import openpyxl.utils
 
 from .bok import HUVUD, _q, kr
 from .config import Config
@@ -108,8 +111,8 @@ class Blad:
                 break
             if b and b.lower() not in HOPPA and ("inkomst" in sektion or "utgift" in sektion or "delade" in sektion):
                 nasta_b = _lbl(vs.cell(r + 1, 2).value)
-                har_privat = not nasta_b and not self._summarad(r + 1) and self._har_data(r + 1)
-                if har_privat and self._summarad(r + 2):
+                # delad rad + privat rad (utan etikett, ibland tom) + summarad
+                if not nasta_b and not self._summarad(r + 1) and self._summerar(r + 2, r, r + 1):
                     self.rader.append((r, b, "delat"))
                     self.rader.append((r + 1, b, "privat"))
                     r += 3
@@ -117,13 +120,20 @@ class Blad:
                 self.rader.append((r, b, "privat"))
             r += 1
 
+    def _summerar(self, r: int, a: int, b: int) -> bool:
+        """Rad r är en summarad '=Xa+Xb' över just raderna a och b."""
+        if not self._summarad(r):
+            return False
+        for c in self.kol:
+            f = self.fs.cell(r, c).value
+            if isinstance(f, str) and f.startswith("="):
+                return sorted(int(m[2]) for m in CELL.finditer(f)) == [a, b]
+        return False
+
     def _summarad(self, r: int) -> bool:
         f = [self.fs.cell(r, c).value for c in self.kol]
         f = [x for x in f if isinstance(x, str) and x.startswith("=")]
         return bool(f) and all(SUMMARAD.match(x) for x in f)
-
-    def _har_data(self, r: int) -> bool:
-        return any(self.fs.cell(r, c).value not in (None, "") for c in self.kol)
 
     def manadsdatum(self, i: int) -> dt.date:
         y, m = _manad(self.ar0, i)
@@ -156,6 +166,157 @@ def historik(blad: Blad, andel_partner: Decimal, historikkonto: str, varningar: 
             poster.append((historikkonto, total - sum(b for _, b in poster)))
             ut.append(_tx(datum, f"{namn} – delat", poster, {"delning": "delat"}))
     return "\n".join(ut)
+
+
+# ---------------------------------------------------------------- enskilda poster
+POSTFIL = "excelposter.csv"
+POSTFALT = ["datum", "konto", "delning", "belopp", "min_del", "kalla"]
+CELL = re.compile(r"\$?([A-Z]{1,2})\$?(\d+)")
+
+
+def _kolnr(bokstav: str) -> int:
+    n = 0
+    for ch in bokstav:
+        n = n * 26 + ord(ch) - 64
+    return n
+
+
+def _konstant(n: ast.AST) -> Decimal | None:
+    """Värdet av ett deluttryck med bara tal, annars None."""
+    if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)) and not isinstance(n.value, bool):
+        return Decimal(str(n.value))
+    if isinstance(n, ast.UnaryOp) and isinstance(n.op, (ast.USub, ast.UAdd)):
+        v = _konstant(n.operand)
+        return None if v is None else (-v if isinstance(n.op, ast.USub) else v)
+    if isinstance(n, ast.BinOp):
+        a, b = _konstant(n.left), _konstant(n.right)
+        if a is None or b is None:
+            return None
+        if isinstance(n.op, ast.Add):
+            return a + b
+        if isinstance(n.op, ast.Sub):
+            return a - b
+        if isinstance(n.op, ast.Mult):
+            return a * b
+        if isinstance(n.op, ast.Div) and b:
+            return a / b
+    return None
+
+
+def poster_i_formel(formel, uppslag=lambda *_: []) -> list[tuple[Decimal, str | None]]:
+    """Dela en cell i de enskilda köp den består av: '=92+157.57+(674-299)+18.9*2' -> 92, 157.57, 375, 37.8.
+    '(a+b)/2' blir a/2 och b/2. uppslag(kolumn, rad, faktor) tar hand om cellreferenser och returnerar poster
+    ([] för att hoppa över). Returnerar (belopp, delning), där delning None betyder radens egen."""
+    if isinstance(formel, (int, float)) and not isinstance(formel, bool):
+        return [(Decimal(str(formel)), None)] if formel else []
+    if not isinstance(formel, str) or not formel.startswith("="):
+        return []
+    uttryck = formel[1:].replace(" ", "")
+    if re.search(r"[A-Z]+\(", uttryck):  # SUM(…) o.d.: en summarad, inga egna köp
+        return []
+    try:
+        trad = ast.parse(CELL.sub(lambda m: f"_{m[1]}_{m[2]}", uttryck), mode="eval").body
+    except SyntaxError:
+        return []
+
+    def kedja(n) -> bool:
+        """'a+b+…' (eller 'a+b-c'): flera köp i följd, inte ett enskilt '(674-299)'."""
+        return isinstance(n, ast.BinOp) and (isinstance(n.op, ast.Add) or (isinstance(n.op, ast.Sub) and kedja(n.left)))
+
+    def platta(n, faktor: Decimal) -> list[tuple[Decimal, str | None]]:
+        if kedja(n):
+            return platta(n.left, faktor) + platta(n.right, -faktor if isinstance(n.op, ast.Sub) else faktor)
+        if isinstance(n, ast.BinOp) and isinstance(n.op, (ast.Mult, ast.Div)):
+            kh = _konstant(n.right)
+            kv = _konstant(n.left) if isinstance(n.op, ast.Mult) else None
+            if kh is not None and kh and (kedja(n.left) or isinstance(n.left, ast.Name)):
+                return platta(n.left, faktor * kh if isinstance(n.op, ast.Mult) else faktor / kh)
+            if kv is not None and (kedja(n.right) or isinstance(n.right, ast.Name)):
+                return platta(n.right, faktor * kv)
+        if (v := _konstant(n)) is not None:
+            return [(v * faktor, None)] if v else []
+        if isinstance(n, ast.UnaryOp) and isinstance(n.op, (ast.USub, ast.UAdd)):
+            return platta(n.operand, -faktor if isinstance(n.op, ast.USub) else faktor)
+        if isinstance(n, ast.Name) and (m := re.fullmatch(r"_([A-Z]+)_(\d+)", n.id)):
+            return uppslag(_kolnr(m[1]), int(m[2]), faktor)
+        return []
+
+    return platta(trad, Decimal(1))
+
+
+def excelposter(blad: Blad, partnerkonto: str | None, behall: Decimal = Decimal("0.6")) -> list[dict]:
+    """Varje tal i kassabokens formler som en egen post (utan mottagare), så att man ser vad månadssummorna bestod av.
+    Belopp har samma tecken som på ett bankkonto: utgifter negativa, inkomster positiva.
+    Delade köp anges med hela beloppet och delning 'delat', precis som köp från banken; min_del är din del.
+    behall: din andel för delade rader där formeln inte själv anger den (rad-par i 26/27).
+    Det som inte går att dela upp (SUM(…), okända referenser …) blir en restpost, så att varje cell summerar
+    till sitt värde i Excel – samma belopp som månadssummorna i bokföringen."""
+    # 'Delade utgifter' utan egen etikett (som i 25/26) räknas in i en annan rad via t.ex. '+D22*0.6'.
+    delade_rader = {r for r in range(1, blad.vs.max_row + 1)
+                    if _lbl(blad.vs.cell(r, 1).value).lower() == "delade utgifter" and not _lbl(blad.vs.cell(r, 2).value)}
+    utskrivna: set[tuple[int, int]] = set()  # delade celler vars köp redan är med (om flera rader pekar på samma)
+
+    def uppslag(kol: int, rad: int, faktor: Decimal, delning: str) -> list:
+        if rad in delade_rader and delning != "partner" and 0 < faktor < 1 and (kol, rad) not in utskrivna:
+            utskrivna.add((kol, rad))
+            cell = f"{openpyxl.utils.get_column_letter(kol)}{rad}"
+            return [(b, {"delning": "delat", "cell": cell, "faktor": faktor})
+                    for b, _ in poster_i_formel(blad.fs.cell(rad, kol).value)]
+        # Räknas på sin egen rad (summor, partnerns del av det delade): inte en egen post, men med i kontrollsumman.
+        return [((_num(blad.vs.cell(rad, kol).value) or Decimal(0)) * faktor, {"hoppa": True})]
+
+    rader = [(r, KATEGORI.get(e.lower(), "Utgifter:Rörligt:Övrigt"), d) for r, e, d in blad.rader]
+    if blad.partner_rad and partnerkonto:
+        rader.append((blad.partner_rad, partnerkonto, "partner"))
+    ut = []
+    for i, c in enumerate(blad.kol):
+        datum = blad.manadsdatum(i)
+        if datum > dt.date.today():
+            continue
+        for r, konto, delning in rader:
+            kalla = f"{blad.namn} {openpyxl.utils.get_column_letter(c)}{r}"
+            inkomst = konto.startswith("Inkomster")
+            behall_rad = behall if delning == "delat" else Decimal(1)  # rad-par: hela delade belopp i cellen
+            kontroll = Decimal(0)  # det cellen räknar: din del (eller hela, för delade rad-par)
+
+            def lagg(belopp: Decimal, d: str, min_del: Decimal, kalla: str) -> None:
+                belopp, min_del = belopp.quantize(Decimal("0.01")), min_del.quantize(Decimal("0.01"))
+                if belopp:
+                    tecken = 1 if inkomst else -1
+                    ut.append({"datum": datum.isoformat(), "konto": konto, "delning": d, "belopp": tecken * belopp,
+                               "min_del": Decimal(0) if d == "partner" else tecken * min_del, "kalla": kalla})
+
+            for belopp, meta in poster_i_formel(blad.fs.cell(r, c).value, lambda k, rr, f, d=delning: uppslag(k, rr, f, d)):
+                meta = meta or {}
+                if meta.get("hoppa"):
+                    kontroll += belopp
+                elif meta.get("delning") == "delat":
+                    kontroll += belopp * meta["faktor"]
+                    lagg(belopp, "delat", belopp * meta["faktor"], f"{blad.namn} {meta['cell']}")
+                else:
+                    kontroll += belopp
+                    lagg(belopp, delning, belopp * behall_rad, kalla)
+            varde = _num(blad.vs.cell(r, c).value) or Decimal(0)
+            if abs(varde - kontroll) >= Decimal("0.01"):
+                rest = varde - kontroll
+                lagg(rest, delning, rest * behall_rad, f"{kalla} (rest)")
+    return ut
+
+
+def skriv_excelposter(cfg: Config, xlsx: Path) -> int:
+    """Läser in de enskilda posterna ur Excel-kassaboken till historik/excelposter.csv. Rör inte bokföringen."""
+    wv = openpyxl.load_workbook(xlsx, data_only=True)
+    wf = openpyxl.load_workbook(xlsx)
+    p = cfg.partner
+    blad = [Blad(wv, wf, n, f"{p.genitiv.lower()} utgifter" if p else "") for n in wv.sheetnames if n.startswith("Kassabok")]
+    behall = 1 - Decimal(str(p.andel)) if p else Decimal(1)
+    poster = [x for b in blad for x in excelposter(b, p.konto if p else None, behall)]
+    (cfg.rot / "historik").mkdir(exist_ok=True)
+    with (cfg.rot / "historik" / POSTFIL).open("w", encoding="utf-8", newline="") as f:
+        w = csv.DictWriter(f, POSTFALT)
+        w.writeheader()
+        w.writerows(sorted(poster, key=lambda x: (x["datum"], x["kalla"])))
+    return len(poster)
 
 
 def _tx(datum, notering, poster, meta) -> str:
@@ -262,4 +423,5 @@ def importera_excel(cfg: Config, xlsx: Path, bankfiler: list[Path]) -> list[str]
     if "Sparande" in wv.sheetnames:
         (cfg.rot / "sparande.beancount").write_text(sparande(wv, cfg.sparposter), encoding="utf-8")
     (cfg.rot / "uppfoljning.beancount").write_text(uppfoljningar(senaste), encoding="utf-8")
+    varningar.append(f"Excel-poster: {skriv_excelposter(cfg, xlsx)} enskilda poster i historik/{POSTFIL}")
     return varningar

@@ -146,7 +146,7 @@ def test_foretagsutlagg():
 def test_delningar_med_och_utan_partner():
     c = cfg()
     assert [k for k, _ in delningar(c)] == ["privat", "delat", "partner", "acme"]
-    assert dict(delningar(c))["delat"] == "Delat 60/40"
+    assert dict(delningar(c))["delat"] == "Delat"
     c.partner = None
     assert [k for k, _ in delningar(c)] == ["privat", "acme"]
     assert bok.motposter(Decimal(-100), "Utgifter:Mat", "privat", c) == [("Utgifter:Mat", Decimal(100))]
@@ -166,3 +166,64 @@ def test_spara_partner(tmp_path):
     c = ladda(tmp_path)
     assert c.partner_installd and c.partner is None
     assert f.read_text().count("delar_med") == 1 and "# behålls" in f.read_text()
+
+
+def test_poster_i_formel():
+    from ekonomi.excel import poster_i_formel
+
+    belopp = lambda f, u=lambda *_: []: [b for b, _ in poster_i_formel(f, u)]  # noqa: E731
+    assert belopp("=92+157.57+(674-299)+18.9*2") == [92, Decimal("157.57"), 375, Decimal("37.8")]
+    assert belopp("=1+(10+20)/2") == [1, 5, 10]
+    assert belopp("=5+100-30") == [5, 100, -30]
+    assert belopp("=SUM(C1:C3)") == [] and belopp(500.0) == [500]
+    ref = poster_i_formel("=7+D22*0.6", lambda k, r, f: [(Decimal(r), "delat")] if (k, r, f) == (4, 22, Decimal("0.6")) else [])
+    assert ref == [(7, None), (22, "delat")]
+
+
+def _kassabok(celler: dict[str, tuple]):
+    """Två arbetsböcker som openpyxl läser dem: formler (wf) och uträknade värden (wv)."""
+    import openpyxl
+
+    wf, wv = openpyxl.Workbook(), openpyxl.Workbook()
+    for wb in (wf, wv):
+        wb.active.title = "Kassabok 2324"
+    for ref, (formel, varde) in celler.items():
+        wf.active[ref] = formel
+        wv.active[ref] = varde
+    return wv, wf
+
+
+def test_excelposter_rest_dubbletter_och_par():
+    from ekonomi.excel import Blad, excelposter
+
+    wv, wf = _kassabok({
+        "C1": ("JUL", "JUL"), "A2": ("Utgifter", "Utgifter"),
+        "B3": ("Mat", "Mat"), "C3": ("=10+20+C10*0.6", 90),
+        "B4": ("Hobby", "Hobby"), "C4": ("=SUM(C9:C9)+5", 55),       # okänd rad, går inte att dela upp
+        "B5": ("Kläder", "Kläder"), "C5": ("=C10*0.6", 60),           # samma delade cell en gång till
+        "B6": ("Bil", "Bil"), "C6": (40, 40),
+        "C8": ("=C3+C4", 145),                                          # ser ut som summarad men inte över 6+7
+        "B9": ("Totala utgifter", "Totala utgifter"),
+        "A10": ("Delade utgifter", "Delade utgifter"), "C10": ("=40+60", 100),
+    })
+    blad = Blad(wv, wf, "Kassabok 2324")
+    assert [d for _, _, d in blad.rader] == ["privat"] * 4  # Bil blir inte delad
+    p = [(x["konto"].split(":")[-1], x["delning"], x["belopp"], x["min_del"], x["kalla"]) for x in excelposter(blad, None)]
+    assert p == [
+        ("Hushåll-Restaurang", "privat", -10, -10, "Kassabok 2324 C3"),
+        ("Hushåll-Restaurang", "privat", -20, -20, "Kassabok 2324 C3"),
+        ("Hushåll-Restaurang", "delat", -40, Decimal("-24"), "Kassabok 2324 C10"),
+        ("Hushåll-Restaurang", "delat", -60, Decimal("-36"), "Kassabok 2324 C10"),
+        ("Övrigt", "privat", -55, -55, "Kassabok 2324 C4 (rest)"),
+        ("Bil", "privat", -40, -40, "Kassabok 2324 C6"),
+    ]
+
+
+def test_transaktioner_utan_historik_och_ogiltig_manad(tmp_path):
+    from ekonomi.webb import skapa_app
+
+    (tmp_path / "main.beancount").write_text('option "operating_currency" "SEK"\n', encoding="utf-8")
+    (tmp_path / "ekonomi.yaml").write_text("konton: {}\ndelar_med: null\n", encoding="utf-8")
+    c = skapa_app(tmp_path).test_client()
+    assert c.get("/transaktioner").status_code == 200
+    assert c.get("/transaktioner?fran=2025-13&till=2025-00").status_code == 200

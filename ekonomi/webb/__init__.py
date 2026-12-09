@@ -75,12 +75,34 @@ def skapa_app(rot: Path, fava_url: str | None = None) -> Flask:
         return render_template("granska.html", delningar=delningar(b.cfg), partner={"namn": b.cfg.partner.namn, "andel": round(b.cfg.partner.andel * 100)} if b.cfg.partner else None,
                                ym=ym, manadsnamn=b.manadsnamn(ym) if ym else "", andra=request.args.get("andra") or "")
 
-    @app.get("/transaktioner")
     @app.get("/transaktioner/<ym>")
-    def transaktioner(ym=None):
-        ym = ym or b.aktuell_manad()
-        return render_template("transaktioner.html", ym=ym, namn=b.manadsnamn(ym), rader=b.transaktioner(ym),
-                               lista=b.manader())
+    def transaktioner_manad(ym):
+        return redirect(f"/transaktioner?fran={ym}&till={ym}")
+
+    @app.get("/transaktioner")
+    def transaktioner():
+        a = request.args
+        def manad(v):
+            try:
+                return dt.date.fromisoformat(v + "-01").strftime("%Y-%m") if v and re.fullmatch(r"\d{4}-\d{2}", v) else None
+            except ValueError:
+                return None
+
+        fran = manad(a.get("fran")) or b.aktuell_manad()
+        till = manad(a.get("till")) or fran
+        if till < fran:
+            fran, till = till, fran
+        f = {"delning": a.get("delning", ""), "kategori": a.get("kategori", ""), "konto": a.get("konto", "")}
+        manader, d = [], dt.date.fromisoformat(b.forsta_manad() + "-01")
+        while d <= dt.date.today():
+            manader.append((d.strftime("%Y-%m"), b.manadsnamn(d.strftime("%Y-%m"))))
+            d = (d + dt.timedelta(days=32)).replace(day=1)
+        rader = b.transaktioner(fran, till, **f)
+        return render_template("transaktioner.html", fran=fran, till=till, f=f, rader=rader, manader=manader[::-1],
+                               delningar=delningar(b.cfg), konton=[*b.bankkonton().values(), "Excel"],
+                               kategorier=[k for k in b.kategorier() if k["konto"].startswith(("Utgifter", "Inkomster"))],
+                               behall=1 - b.cfg.partner.andel if b.cfg.partner else 1,
+                               namn=b.manadsnamn(fran) if fran == till else f"{b.manadsnamn(fran)} – {b.manadsnamn(till)}")
 
     @app.get("/uppfoljning")
     @app.get("/oversikt")
@@ -89,7 +111,9 @@ def skapa_app(rot: Path, fava_url: str | None = None) -> Flask:
 
     @app.get("/kassabok")
     def kassabok():
-        return render_template("kassabok.html", kb=b.kassabok(int(request.args.get("ar") or bokforingsar())))
+        visa = request.args.get("visa") if request.args.get("visa") in ("delat", "privat") else "alla"
+        return render_template("kassabok.html", kb=b.kassabok(int(request.args.get("ar") or bokforingsar()), visa,
+                                                              hela=request.args.get("hela") == "1"))
 
     @app.get("/sparande")
     def sparande():

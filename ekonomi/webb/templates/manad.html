@@ -121,10 +121,11 @@
       {% elif u.id == "partner" %}
         {% if u.summa %}
         <table>
-          <tr><td>{{ s.andel }} % av delat</td><td class="n">{{ u.delat|sek(2) }}</td></tr>
-          <tr><td>{{ s.namn }} – egna köp</td><td class="n">{{ u.eget|sek(2) }}</td></tr>
-          <tr class="summa"><td>Summa</td><td class="n">{{ u.summa|sek(2) }}</td></tr>
-          <tr><td>Swishat i {{ m.namn.split()[0] }}</td><td class="n">{{ u.betalt|sek(2) }}</td></tr>
+          <tr><td>{{ s.andel }} % av delade köp</td><td class="n">{{ u.delat|sek(2) }}</td></tr>
+          <tr><td>{{ s.namn }}s egna köp (du betalade)</td><td class="n">{{ u.eget|sek(2) }}</td></tr>
+          <tr class="summa"><td>{{ s.namn }}s kostnad för {{ m.namn.split()[0] }}</td><td class="n">{{ u.summa|sek(2) }}</td></tr>
+          {% if u.betalt %}<tr><td>− redan betalt till dig under {{ m.namn.split()[0] }}</td><td class="n">−{{ u.betalt|sek(2) }}</td></tr>{% endif %}
+          <tr class="summa"><td>Kvar att få av {{ s.namn }}</td><td class="n">{{ (u.summa - u.betalt)|sek(2) }}</td></tr>
         </table>
         {% endif %}
         {% if u.manuell %}<button class="lank" data-marke="partner" data-pa="0">ångra avräknad</button>
@@ -199,7 +200,7 @@
         <div class="rad">
           <select name="konto" required aria-label="Kategori"><option value="">Kategori</option>
             {% for k in kategorier %}<option value="{{ k.konto }}">{{ k.namn }}</option>{% endfor %}</select>
-          <select name="delning" aria-label="Delning"><option value="privat">Privat</option><option value="delat">Delat 60/40</option></select>
+          <select name="delning" aria-label="Delning"><option value="privat">Privat</option><option value="delat">Delat</option></select>
           <button class="dampad">Kvitta</button>
         </div>
       </form>

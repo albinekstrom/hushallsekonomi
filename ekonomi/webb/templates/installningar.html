@@ -16,6 +16,8 @@
     <div id="partner-falt" class="partner-falt">
       <label>Vem?<input type="text" name="namn" value="{{ p.namn if p else '' }}" autocomplete="off"></label>
       <label>Dennes andel av delade utgifter<span class="rad"><input type="number" name="andel" min="1" max="99" step="1" value="{{ andel }}"> %</span></label>
+      <p class="dampat liten" id="andel-text">Du står för <b id="min-andel">{{ 100 - andel }}</b> % av allt som är <i>Delat</i>.
+        Gäller det du bokför från och med nu; redan bokförda köp räknas inte om.</p>
       <label>Konto för det hen är skyldig dig<input type="text" name="konto" value="{{ p.konto if p else '' }}"
         placeholder="Tillgångar:Fordringar:Namn" data-ursprung="{{ p.konto if p else '' }}"></label>
       <p class="dampat liten" id="konto-varning" hidden>Byter du konto ligger tidigare saldo kvar på det gamla kontot.</p>
@@ -24,3 +26,9 @@
   </form>
 </section>
 {% endblock %}
+{% block skript %}<script>
+(() => {
+  const f = document.querySelector('input[name="andel"]'), m = document.getElementById("min-andel");
+  f.addEventListener("input", () => { const v = parseInt(f.value, 10); m.textContent = v > 0 && v < 100 ? 100 - v : "–"; });
+})();
+</script>{% endblock %}

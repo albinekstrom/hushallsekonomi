@@ -29,6 +29,8 @@ def main(argv: list[str] | None = None) -> None:
     x = sub.add_parser("excel", help="Engångsimport av Excel-kassaboken")
     x.add_argument("xlsx", type=Path)
     x.add_argument("bankfiler", nargs="*", type=Path, help="kontoutdrag att lära kategorier från")
+    xp = sub.add_parser("excelposter", help="Läs in de enskilda talen ur Excel-kassaboken (för Transaktioner); rör inte bokföringen")
+    xp.add_argument("xlsx", type=Path)
     sub.add_parser("kontroll", help="Kontrollera att bokföringen går ihop (bean-check)")
     a = ap.parse_args(argv)
     cfg = config.ladda()
@@ -46,6 +48,11 @@ def main(argv: list[str] | None = None) -> None:
 
         for v in importera_excel(cfg, a.xlsx, a.bankfiler):
             print(v)
+
+    if a.cmd == "excelposter":
+        from .excel import POSTFIL, skriv_excelposter
+
+        print(f"{skriv_excelposter(cfg, a.xlsx)} poster i historik/{POSTFIL}")
 
     if a.cmd == "kontroll":
         _, fel = bok.ladda_ledger(cfg)
