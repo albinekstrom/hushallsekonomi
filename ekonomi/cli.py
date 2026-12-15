@@ -66,7 +66,8 @@ def kor_webb(cfg: config.Config, port: int, dev: bool, fava: bool, oppna: bool =
     from .webb import skapa_app
 
     fava_port = port + 1
-    fava_url = f"http://127.0.0.1:{fava_port}/" if fava else None
+    # EKONOMI_FAVA_URL: Favas adress utifrån, t.ex. via tailscale serve (annars localhost).
+    fava_url = (os.environ.get("EKONOMI_FAVA_URL") or f"http://127.0.0.1:{fava_port}/") if fava else None
     # Med omladdning körs appen i en barnprocess som startas om vid ändringar;
     # Fava och webbläsaren startas bara en gång, i huvudprocessen.
     huvudprocess = os.environ.get("WERKZEUG_RUN_MAIN") != "true"
