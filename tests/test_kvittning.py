@@ -183,3 +183,55 @@ def test_swish_for_halva_kopet_foreslas_men_valjs_inte(b):
     kvittning.kvitta_mot(b, "i1", ["k1|ogranskat"])
     b.godkann("k1", "Utgifter:Mat", "privat")
     assert saldo(b, "Utgifter:Mat") == 404 and saldo(b, "Tillgångar:Fordringar:Andra") == 0
+
+
+def test_kvitta_fran_kopet_och_bokfor_resten_i_ett_steg(b):
+    rad(b, "k1", 15, "PUBEN", -818)
+    rad(b, "i1", 15, "46700000000", 404)
+    fore = filtext(b)
+    assert kort(b, "k1")["kandidater"][0]["skal"].startswith("Ungefär hälften")
+    gammal = kvittning.kvitta_kop(b, "k1", ["i1"], konto="Utgifter:Mat", delning="privat")
+    assert saldo(b, "Utgifter:Mat") == 414 and saldo(b, "Tillgångar:Fordringar:Andra") == 0
+    assert b.att_granska() == []
+    b.angra("k1", gammal)
+    assert filtext(b) == fore
+
+
+def test_kvitta_fran_kopet_flera_swishar_och_allt_tillbaka(b):
+    rad(b, "k1", 10, "PUBEN", -300)
+    rad(b, "i1", 11, "46700000001", 100)
+    rad(b, "i2", 12, "46700000002", 200, ("Utgifter:Mat", -200), flagga="*")  # redan bokförd som något annat
+    fore = filtext(b)
+    assert {k["nyckel"] for k in kort(b, "k1")["kandidater"]} == {"i1|in", "i2|in"}
+    gammal = kvittning.kvitta_kop(b, "k1", ["i1", "i2"], konto="", delning="privat")
+    assert saldo(b, "Utgifter:Mat") == 0 and saldo(b, "Tillgångar:Fordringar:Andra") == 0 and b.att_granska() == []
+    b.angra("k1", gammal)
+    assert filtext(b) == fore
+
+
+def test_kvitta_fran_kopet_utan_kategori_andrar_inget(b):
+    rad(b, "k1", 10, "PUBEN", -300)
+    rad(b, "i1", 11, "46700000001", 100)
+    fore = filtext(b)
+    with pytest.raises(ValueError):
+        kvittning.kvitta_kop(b, "k1", ["i1"], konto="", delning="privat")
+    assert filtext(b) == fore
+
+
+def test_kvitta_bokfort_kop_fran_kopets_kort(b):
+    rad(b, "k1", 10, "PUBEN", -300, ("Utgifter:Mat", 300), flagga="*")
+    rad(b, "i1", 11, "46700000001", 100)
+    assert b.att_granska(andra_id="k1")[0]["kandidater"][0]["nyckel"] == "i1|in"
+    kvittning.kvitta_kop(b, "k1", ["i1"], konto="", delning="privat")
+    assert saldo(b, "Utgifter:Mat") == 200
+
+
+def test_parkerat_kop_tas_upp_nar_en_del_kvittas(b):
+    rad(b, "k1", 10, "46700000001", -1900, parkerad="2026-11-10")
+    rad(b, "i1", 12, "46700000001", 1000)
+    assert [k["id"] for k in b.att_granska()] == ["i1"] and kort(b, "i1")["kvitta"] == []  # samma nummer räcker inte
+    fore = filtext(b)
+    gammal = kvittning.kvitta_mot(b, "i1", ["k1|ogranskat"])
+    assert kort(b, "k1")["belopp"] == -900
+    b.angra("i1", gammal)
+    assert filtext(b) == fore

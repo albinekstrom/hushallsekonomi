@@ -138,10 +138,14 @@ def skapa_app(rot: Path, fava_url: str | None = None) -> Flask:
 
     @app.post("/api/godkann")
     def api_godkann():
+        """Med "kvitta" (id på pengar in) kvittas köpet mot dem först, och resten bokförs."""
         d = request.get_json()
-        gammal = b.godkann(d["id"], d["konto"], d["delning"], d.get("folj", ""), d.get("mottagare", ""), d.get("notering", ""),
-                           manad=d.get("manad", ""), delar=d.get("delar") or None, personer=d.get("personer") or None)
-        return ok(tidigare=gammal)
+        val = dict(konto=d["konto"], delning=d["delning"], folj=d.get("folj", ""), mottagare=d.get("mottagare", ""),
+                   notering=d.get("notering", ""), manad=d.get("manad", ""), delar=d.get("delar") or None,
+                   personer=d.get("personer") or None)
+        if d.get("kvitta"):
+            return ok(tidigare=kvittning.kvitta_kop(b, d["id"], d["kvitta"], **val))
+        return ok(tidigare=b.godkann(d["id"], **val))
 
     @app.post("/api/godkann-alla")
     def api_godkann_alla():

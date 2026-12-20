@@ -187,7 +187,7 @@ td.notering { min-width: 9rem; }
 .segment button { background: var(--knapp-dampad); color: var(--text); border-radius: 0; justify-content: center; padding: .4rem .3rem; }
 .segment button:hover { background: #bfbfbf; color: var(--text); }
 .segment button.vald { background: var(--lank); color: #fff; }
-.knappar { display: grid; grid-template-columns: 1fr 1fr 2fr; gap: .5rem; padding-top: .8rem; border-top: 1px solid var(--kant-ljus); }
+.knappar { display: grid; grid-template-columns: 1fr 2fr; gap: .5rem; padding-top: .8rem; border-top: 1px solid var(--kant-ljus); }
 .knappar button { justify-content: center; padding: .6rem; font-size: 1rem; }
 .hoppa { background: var(--knapp-dampad); color: var(--text); }
 .hoppa:hover { background: #bfbfbf; color: var(--text); }
@@ -267,6 +267,9 @@ table.kassabok td a.cell:hover { text-decoration: underline; }
 .kvitta-vad em { font-style: normal; color: var(--gron); }
 .kvitta-kr { font-family: var(--mono); font-size: .92rem; white-space: nowrap; }
 .tillbaka { margin: 0 0 .6rem; padding: .4rem .6rem; background: #e8f4ec; border: 1px solid #a9d3b8; color: #1d5a37; font-size: .9rem; }
-@media (max-width: 600px) {
-  #delning { grid-template-columns: repeat(3, 1fr) !important; }
-}
+.lagen { margin: .3rem 0 .7rem; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 1fr; }
+.lagen button { padding: .6rem .3rem; font-size: 1rem; }
+.fler summary { cursor: pointer; font-size: .88rem; color: var(--text-ljus); }
+.fler[open] > * + * { margin-top: .55rem; }
+.fler [hidden] { display: none; }
+.kvitta-lista .dela-upp { margin-top: .2rem; }

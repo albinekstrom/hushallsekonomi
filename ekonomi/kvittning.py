@@ -72,14 +72,19 @@ def _kategoriposter(b, kop) -> list[tuple[str, Decimal]]:
     return [(p.account, p.units.number) for p in kop.postings if p is not bp and p.account not in foretag]
 
 
+def _delpoang(e) -> int:
+    """Delbelopp från samma part: en retur från en butik väljs åt dig, men samma Swish-nummer kan gälla vad som helst."""
+    return 60 if re.search(r"[A-Za-zÅÄÖåäö]{3}", e.meta.get("text", "")) else 55
+
+
 def _andel(kop, pengar, av: Decimal, belopp: Decimal) -> dict:
     """Någon swishar sin del av ett köp du nyss betalade: hälften, en tredjedel eller en fjärdedel.
     Poängen är under FORVAL: det kan vara en slump, så du väljer själv."""
     from .data import sek
     if abs((pengar.date - kop.date).days) <= DAGAR_ANDEL:
         for n, namn in ((2, "Hälften"), (3, "En tredjedel"), (4, "En fjärdedel")):
-            if abs(av / n - belopp) <= 1:
-                return {"poang": 52 - n, "skal": f"{namn} av {sek(av)} kr"}
+            if abs(av / n - belopp) <= max(1, av / n / 50):  # folk avrundar
+                return {"poang": 52 - n, "skal": f"Ungefär {namn.lower()} av {sek(av)} kr" if av / n != belopp else f"{namn} av {sek(av)} kr"}
     return {}
 
 
@@ -140,7 +145,7 @@ def kop_att_kvitta(b, e, delning: str = "") -> tuple[list[dict], list[str]]:
             from .data import etikett
             k.update(poang=90, skal=f"Samma butik, raden {etikett(rad[0])}")
         elif samma and k["oppet"] > belopp:
-            k.update(poang=60, skal="Samma butik")
+            k.update(poang=_delpoang(e), skal="Samma butik" if _delpoang(e) == 60 else "Samma nummer")
         elif k["oppet"] == belopp:
             k.update(poang=40, skal="Samma belopp")
         else:
@@ -169,32 +174,63 @@ def kop_att_kvitta(b, e, delning: str = "") -> tuple[list[dict], list[str]]:
 
 
 def inbetalningar_for(b, kop) -> tuple[list[dict], list[str]]:
-    """Ogranskade pengar in som kan gälla köpet, när du granskar köpet efter att pengarna kommit."""
-    if kop.flag != bok.FLAGGA_GRANSKA or "andra" not in b.cfg.fordringar:
+    """Pengar in som kan gälla köpet. Även redan bokförda går att välja (flaggade i etiketten), men de väljs aldrig åt dig."""
+    if "andra" not in b.cfg.fordringar:
         return [], []
-    oppet = -b.bankpost(kop).units.number - aterbetalt(b, kop)
+    bank = -b.bankpost(kop).units.number
+    oppet = bank - sum((n for (nyckel_, _), n in lankat(b).items() if nyckel_ == kop_nyckel(kop)), Decimal(0))
+    stangda = {m["ym"] for m in b.manader() if m["stangd"]}
     ut = []
     for e in b.tx():
-        if e.flag != bok.FLAGGA_GRANSKA or "id" not in e.meta or e.date < kop.date - dt.timedelta(days=DAGAR_FRAM):
+        if "id" not in e.meta or e.date < kop.date - dt.timedelta(days=DAGAR_FRAM):
             continue
-        belopp = b.bankpost(e).units.number
+        bp = b.bankpost(e)
+        belopp, granskad = bp.units.number, e.flag != bok.FLAGGA_GRANSKA
         if not 0 < belopp <= oppet:
             continue
-        k = _kandidat(e, "in", belopp, etikett="Pengar in")
-        samma = _samma_part(e.meta.get("text", ""), kop.meta.get("text", ""))
-        if samma:
-            k.update(poang=100 if belopp == oppet else 60, skal="Samma butik och belopp" if belopp == oppet else "Samma butik")
-        elif belopp == oppet:
-            k.update(poang=40, skal="Samma belopp")
-        else:
-            k.update(_andel(kop, e, -b.bankpost(kop).units.number, belopp))
+        etikett_ = "Pengar in"
+        if granskad:
+            ovr = [p.account for p in e.postings if p is not bp]
+            if e.meta.get("kvittar") or e.date.strftime("%Y-%m") in stangda or not all(
+                    a.startswith(("Inkomster", "Utgifter")) or a in b.cfg.fordringar.values() for a in ovr):
+                continue  # redan kvittad, stängd månad eller en överföring
+            from .data import etikett
+            etikett_ = f"Bokförd som {etikett(ovr[0])}"
+        k = _kandidat(e, "in", belopp, etikett=etikett_)
+        if not granskad:
+            if _samma_part(e.meta.get("text", ""), kop.meta.get("text", "")):
+                k.update(poang=100 if belopp == oppet else _delpoang(e), skal="Samma butik och belopp" if belopp == oppet else "Samma butik" if _delpoang(e) == 60 else "Samma nummer")
+            elif belopp == oppet:
+                k.update(poang=40, skal="Samma belopp")
+            else:
+                k.update(_andel(kop, e, bank, belopp))
         ut.append(k)
     ut.sort(key=lambda k: (k["poang"], k["datum"]), reverse=True)
     return ut, [k["nyckel"] for k in ut[:1] if k["poang"] >= FORVAL]
 
 
+def kvitta_kop(b, id_: str, inbetalningar: list[str], **bokforing) -> list[dict]:
+    """Från köpets kort: kvitta det mot pengarna som kommit och bokför resten i samma steg.
+    bokforing = argumenten till godkann() för resten. Behövs bara när något är kvar att bokföra."""
+    with b._lock:
+        b.ladda()
+        if not inbetalningar:
+            raise ValueError("Välj pengarna som kommit in")
+        fore: list[dict] = []
+        try:
+            for i in dict.fromkeys(inbetalningar):
+                fore = kvitta_mot(b, i, [kop_nyckel(b.hitta(id_))]) + fore  # senast ändrat först, så att ångra slutar i originalet
+            kop = b.hitta(id_)
+            if kop.flag == bok.FLAGGA_GRANSKA and -b.bankpost(kop).units.number > aterbetalt(b, kop):
+                fore = b.godkann(id_, **bokforing) + fore
+            return fore
+        except Exception:
+            b.angra(id_, fore)
+            raise
+
+
 def for_webben(kandidater: list[dict]) -> list[dict]:
-    return [{**{n: v for n, v in k.items() if n != "kop"}, "oppet": float(k["oppet"])} for k in kandidater[:150]]
+    return [{**{n: v for n, v in k.items() if n != "kop"}, "oppet": float(k["oppet"])} for k in kandidater[:400]]
 
 
 def _rad(b, kop, belopp: Decimal) -> tuple[str, str] | None:
@@ -295,6 +331,8 @@ def kvitta_mot(b, id_: str, mot: list[str], mottagare: str = "", manad: str = ""
 
             fore += bild(b, [k["kop"].meta["id"] for k in hela if "id" in k["kop"].meta
                              and k["kop"].meta["id"] not in {f["id"] for f in fore}])
+            parkerade = [k["kop"].meta["id"] for k in valda if k["slag"] == OGRANSKAT and k not in hela and k["kop"].meta.get("parkerad")]
+            fore += bild(b, [i for i in parkerade if i not in {f["id"] for f in fore}])
             meta = ren_meta(e) | {"kvittar": "; ".join(lank)}
             datum = b.bokforingsdatum(e, manad, meta)
             namn = ", ".join(dict.fromkeys(k["mottagare"] for k in valda))
@@ -311,6 +349,8 @@ def kvitta_mot(b, id_: str, mot: list[str], mottagare: str = "", manad: str = ""
                         [(kb.account, kb.units.number), (b.cfg.fordringar["andra"], -kb.units.number)],
                         notering=ren_notering(kop) or NOT_UT))
             b.ladda(tvinga=True)
+            for i in parkerade:  # resten av köpet ska granskas nu
+                b.ta_upp(i)
             oppna = {u["nyckel"] for u in b.uppfoljningar()}
             for k in hela:  # t.ex. "Återbetalning": allt har kommit tillbaka
                 if k["kop"].meta.get("id") in oppna:

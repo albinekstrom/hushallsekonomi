@@ -1,6 +1,6 @@
 // Granska transaktioner ett kort i taget (Tinder-stil).
 (() => {
-  const FOLJ = ["Undersök", "Återbetalning"];
+  const FOLJ = ["Undersök", "Väntar på retur"];
   const KALLA = {
     regel: ["grön", "Fast regel"],
     historik: ["grön", "Känt köp"],
@@ -75,11 +75,8 @@
     const klar = kanGodkannas(k);
     el("uppläsning").textContent = `${k.mottagare}, ${k.belopp_text} kronor. ${kallaText}.`;
     const ut = k.belopp < 0;
-    const pers = k.personer || 1, hus = Math.min(k.hushall || 1, pers - 1 || 1);
-    const minDel = pers > 1 ? avrunda(Math.abs(k.belopp) * hus / pers) : Math.abs(k.belopp);
     const P = window.PARTNER;
-    const partnerDel = !P ? 0 : k.delning === "delat" ? minDel * P.andel / 100
-      : k.delning === "partner" ? minDel : 0;
+    const val = valda(k);
 
     kortlek.innerHTML = `
       <article class="kort" id="kort">
@@ -92,61 +89,15 @@
         <div class="belopp ${ut ? "" : "plus"}">${ut ? "" : "+"}${esc(k.belopp_text.replace("−", ""))} kr</div>
         <div class="kalla"><span class="prick ${farg}"></span>${kallaText + (k.liknande && k.kalla !== "kvitta" ? ` · ${k.liknande} tidigare` : "")}</div>
         ${k.tillbaka ? `<p class="tillbaka">${fmt(k.tillbaka)} kr av ${esc(k.hela_text)} kr har redan kommit tillbaka. Bokför resten.</p>` : ""}
-        ${kvittaFalt(k)}
-        ${valda(k).length ? "" : `
-        ${k.delar ? uppdelning(k) : `
-        <div class="falt">
-          <label>Kategori${k.konto || !["privat", "delat"].includes(k.delning) ? "" : ' <span class="krav">välj en</span>'}</label>
-          <button class="lank dela-upp" id="dela-upp">Dela upp på flera kategorier</button>
-          <div class="chips" id="kat-chips">${kategoriChips(k)}</div>
-          <div class="rad">
-            <input type="search" id="kat-sok" placeholder="Sök (/)" value="${esc(sok)}">
-            <button class="lank" id="visa-alla">${visaAlla ? "Färre" : "Alla kategorier"}</button>
-          </div>
+        <div class="segment lagen" role="group" aria-label="Vad är det här?">
+          ${lagen(k).map(([v, t]) => `<button data-lage="${v}" class="${v === lage(k) ? "vald" : ""}" aria-pressed="${v === lage(k)}">${t}</button>`).join("")}
         </div>
-
-        <div class="falt">
-          <label>Delning</label>
-          <div class="segment" id="delning" style="grid-template-columns: repeat(${window.DELNINGAR.length}, 1fr)">
-            ${window.DELNINGAR.map(([v, t], i) => `<button data-delning="${v}" class="${v === k.delning ? "vald" : ""}"><kbd>${i + 1}</kbd>${t}</button>`).join("")}
-          </div>
-          ${UTLAGG(k.delning) && ut ? `<div class="dampat liten">${k.delning === "andra"
-            ? "Räknas inte som din utgift. Kvitta när vännen eller butiken betalat tillbaka."
-            : `Utlägg: räknas inte som din utgift. Kvitta när ${esc(delningsnamn(k.delning))} betalat.`}</div>` : ""}
-          ${partnerDel ? `<div class="dampat liten">${esc(P.namn)}: ${fmt(partnerDel)} kr</div>` : ""}
-          <div class="personer">
-            <span>Delas av</span>
-            <button class="steg-knapp" data-pers="-1" aria-label="Färre personer" ${pers < 2 ? "disabled" : ""}>−</button>
-            <b>${pers}</b>
-            <button class="steg-knapp" data-pers="1" aria-label="Fler personer">+</button>
-            <span>${pers === 1 ? "person" : "personer"}</span>
-            ${pers > 1 ? `<span class="dampat">varav</span>
-              <button class="steg-knapp" data-hus="-1" aria-label="Färre i hushållet" ${hus < 2 ? "disabled" : ""}>−</button>
-              <b>${hus}</b>
-              <button class="steg-knapp" data-hus="1" aria-label="Fler i hushållet" ${hus >= pers - 1 ? "disabled" : ""}>+</button>
-              <span class="dampat">i hushållet</span>` : ""}
-          </div>
-          ${pers > 1 ? `<div class="liten">Din del <b>${fmt(minDel)} kr</b> · Andra är skyldiga <b>${fmt(Math.abs(k.belopp) - minDel)} kr</b>
-            (${fmt(avrunda(Math.abs(k.belopp) / pers))} kr/person)</div>` : ""}
-        </div>
-
-`}
-`}
-        <div class="falt" ${!ut || !valda(k).length ? "" : "hidden"}>
-          <label for="manad-val">Bokförs i</label>
-          <select id="manad-val">${manadsval(k)}</select>
-        </div>
-
-        <div class="falt" ${valda(k).length ? "hidden" : ""}>
-          <label>Följ upp</label>
-          <div class="chips">${FOLJ.map((f) => `<button class="chip ${k.folj === f ? "vald" : ""}" data-folj="${f}">${f}</button>`).join("")}</div>
-          <input type="text" id="folj" placeholder="Anteckning" value="${esc(k.folj || "")}">
-        </div>
+        ${{ utgift: utgiftFalt, utlagg: utlaggFalt, kvitta: kvittaFalt }[lage(k)](k)}
+        ${flerFalt(k)}
 
         <div class="knappar">
           <button class="hoppa" id="hoppa"><kbd>←</kbd> ${k.andras ? "Avbryt" : "Hoppa över"}</button>
-          <button class="hoppa" id="parkera" title="Lägg åt sidan och bestäm senare. Anteckningen sparas som anledning.">Parkera <kbd>P</kbd></button>
-          <button class="primar godkann" id="godkann" ${klar ? "" : "disabled"}>${valda(k).length ? "Kvitta" : k.andras ? "Spara" : "Godkänn"} <kbd>→</kbd></button>
+          <button class="primar godkann" id="godkann" ${klar ? "" : "disabled"}>${val.length ? "Kvitta" : k.andras ? "Spara" : "Godkänn"} <kbd>→</kbd></button>
         </div>
       </article>`;
     koppla(k);
@@ -155,30 +106,134 @@
   // ---------------------------------------------------------------- kvittning
   const UTLAGG = (d) => !["privat", "delat", "partner"].includes(d);
   const delningsnamn = (d) => window.DELNINGAR.find(([v]) => v === d)?.[1] || d;
-  const valda = (k) => (k.kandidater || []).filter((c) => (k.kvitta || []).includes(c.nyckel));
+  const iFordran = (konto) => (konto || "").includes(":Fordringar:");
+  const HUSHALL = window.DELNINGAR.filter(([v]) => !UTLAGG(v));
+  const FORDRINGAR = window.DELNINGAR.filter(([v]) => UTLAGG(v));
+
+  // Ett kort är alltid en av de här sakerna. Läget styr vilka fält som visas och vad som bokförs.
+  // Pengar in från en känd vän: gissa inte åt användaren att köpet saknas, låt hen välja köpet.
+  const osaker = (k) => k.belopp > 0 && !k.rord && k.kalla !== "bokford" && k.kalla !== "regel" && !(k.liknande >= 2 && k.sakerhet >= 0.999);
+  const lagen = (k) => k.belopp < 0 ? [["utgift", "Utgift"], ["utlagg", "Utlägg"], ["kvitta", "Kvitta"]].filter(([v]) => v !== "utlagg" || FORDRINGAR.length)
+    : [["kvitta", "Kvitta"], ["utgift", "Inkomst"]];
+  function lage(k) {
+    if (k.lage) return k.lage;
+    if (osaker(k) && (UTLAGG(k.delning) || iFordran(k.konto))) { k.delning = "privat"; k.konto = ""; }
+    if (k.kvitta?.length) return "kvitta";
+    if (k.delar) return "utgift";  // uppdelat på flera kategorier
+    const fordran = UTLAGG(k.delning) || iFordran(k.konto);
+    if (k.belopp < 0) return fordran && FORDRINGAR.length ? "utlagg" : "utgift";
+    return fordran || !k.konto ? "kvitta" : "utgift";
+  }
+  function bytLage(k, v) {
+    k.lage = v;
+    k.rord = true;
+    k.delar = null;
+    k.personer = k.hushall = 1;
+    if (iFordran(k.konto)) k.konto = "";
+    if (v === "utlagg" ? !UTLAGG(k.delning) : UTLAGG(k.delning)) k.delning = v === "utlagg" ? "" : "privat";
+    kvittaSok = ""; kvittaAlla = false;
+    rita();
+  }
+  const valda = (k) => lage(k) !== "kvitta" ? [] : (k.kandidater || []).filter((c) => (k.kvitta || []).includes(c.nyckel));
+  // Köpets kort i läget Kvitta: det som är kvar att bokföra. Redan bokförda köp justeras av kvittningen själv.
+  const rest = (k) => k.belopp < 0 && valda(k).length && k.kalla !== "bokford" ? avrunda(-k.belopp - summa(valda(k))) : 0;
+
+  function delningFalt(k, val, rubrik, belopp) {
+    const P = window.PARTNER, d = k.delning;
+    const del = !P ? 0 : d === "delat" ? belopp * P.andel / 100 : d === "partner" ? belopp : 0;
+    return val.length < 2 ? "" : `<div class="falt">
+          <label>${rubrik}</label>
+          <div class="segment" style="grid-template-columns: repeat(${val.length}, 1fr)">
+            ${val.map(([v, t]) => `<button data-delning="${v}" class="${v === d ? "vald" : ""}">${esc(t)}</button>`).join("")}
+          </div>
+          ${del ? `<div class="dampat liten">${esc(P.namn)}: ${fmt(del)} kr</div>` : ""}
+        </div>`;
+  }
+
+  function kategoriFalt(k, rubrik) {
+    return `<div class="falt">
+          <label>${rubrik}${k.konto || k.delning === "partner" ? "" : ' <span class="krav">välj en</span>'}</label>
+          <div class="chips" id="kat-chips">${kategoriChips(k)}</div>
+          <div class="rad">
+            <input type="search" id="kat-sok" placeholder="Sök kategori (/)" value="${esc(sok)}">
+            <button class="lank" id="visa-alla">${visaAlla ? "Färre" : "Alla kategorier"}</button>
+          </div>
+        </div>`;
+  }
+
+  const utgiftFalt = (k) => k.delar ? uppdelning(k)
+    : kategoriFalt(k, "Kategori") + delningFalt(k, HUSHALL, k.belopp < 0 ? "Vem betalar?" : "Vems pengar?", Math.abs(k.belopp));
+
+  // Utlägg: någon annan ska betala tillbaka, allt eller sin del.
+  function utlaggFalt(k) {
+    const vem = `<div class="falt">
+          <label>Vem ska betala tillbaka?${UTLAGG(k.delning) && k.delning ? "" : ' <span class="krav">välj en</span>'}</label>
+          <div class="segment" style="grid-template-columns: repeat(${FORDRINGAR.length}, 1fr)">
+            ${FORDRINGAR.map(([v, t]) => `<button data-delning="${v}" class="${v === k.delning ? "vald" : ""}">${v === "andra" ? "Vän / annan" : esc(t)}</button>`).join("")}
+          </div>`;
+    if (k.delning !== "andra") return `${vem}${k.delning ? `<div class="dampat liten">${fmt(-k.belopp)} kr väntar på ${esc(delningsnamn(k.delning))}. Räknas inte som din utgift.</div>` : ""}</div>`;
+    const pers = k.personer || 1, hus = Math.min(k.hushall || 1, pers - 1 || 1);
+    const min = pers > 1 ? avrunda(-k.belopp * hus / pers) : 0;
+    const egen = { ...k, delning: k.egen || "privat" };
+    return `${vem}
+          <div class="personer">
+            <span>Delas på</span>
+            <button class="steg-knapp" data-pers="-1" aria-label="Färre personer" ${pers < 2 ? "disabled" : ""}>−</button>
+            <b>${pers}</b>
+            <button class="steg-knapp" data-pers="1" aria-label="Fler personer">+</button>
+            <span>${pers === 1 ? "(de betalar allt)" : "personer"}</span>
+            ${pers > 2 ? `<span class="dampat">varav</span>
+              <button class="steg-knapp" data-hus="-1" aria-label="Färre i hushållet" ${hus < 2 ? "disabled" : ""}>−</button>
+              <b>${hus}</b>
+              <button class="steg-knapp" data-hus="1" aria-label="Fler i hushållet" ${hus >= pers - 1 ? "disabled" : ""}>+</button>
+              <span class="dampat">i hushållet</span>` : ""}
+          </div>
+          <div class="liten">Du ska få tillbaka <b>${fmt(-k.belopp - min)} kr</b>${min ? ` · Din del <b>${fmt(min)} kr</b>` : ""}</div>
+        </div>
+        ${pers > 1 ? kategoriFalt(egen, "Kategori för din del") + delningFalt(egen, HUSHALL.filter(([v]) => v !== "partner"), "Vem betalar din del?", min).replaceAll("data-delning", "data-egen") : ""}`;
+  }
+
+  function flerFalt(k) {
+    const r = rest(k), bara = lage(k) === "kvitta" && k.belopp < 0 && !r;  // bara en kvittning: inget eget att bokföra
+    const andrat = k.folj || (k.manad && k.manad !== (k.bankmanad || k.datum.slice(0, 7)));
+    return `<details class="falt fler" id="fler" ${flerOppen || andrat ? "open" : ""}>
+          <summary>Fler val</summary>
+          ${lage(k) === "utgift" && !k.delar ? `<button class="lank dela-upp" id="dela-upp">Dela upp på flera kategorier</button>` : ""}
+          <div class="rad" ${bara ? "hidden" : ""}><label for="manad-val">Bokförs i</label>
+            <select id="manad-val">${manadsval(k)}</select></div>
+          <div class="chips" ${valda(k).length && !r ? "hidden" : ""}><span class="dampat liten">Påminn mig:</span>
+            ${FOLJ.map((f) => `<button class="chip ${k.folj === f ? "vald" : ""}" data-folj="${f}">${f}</button>`).join("")}</div>
+          <input type="text" id="folj" placeholder="Anteckning" value="${esc(k.folj || "")}">
+          ${k.andras ? "" : `<button class="lank dela-upp" id="parkera">Parkera: ta bort ur kön tills jag tar upp den (P)</button>`}
+        </details>`;
+  }
   const summa = (lista) => avrunda(lista.reduce((s, c) => s + c.oppet, 0));
-  let kvittaSok = "", kvittaAlla = false;
+  let kvittaSok = "", kvittaAlla = false, flerOppen = false;
 
   function kvittaRader(k) {
     const q = kvittaSok.trim().toLowerCase();
     const val = valda(k);
-    const ovriga = k.kandidater.filter((c) => !val.includes(c));
-    const traff = (c) => `${c.mottagare} ${c.etikett} ${c.datum} ${fmt(c.oppet)} ${c.oppet}`.toLowerCase().includes(q);
-    // Bara det troliga visas från början. Resten finns under "Visa alla" och sökningen.
-    const visas = q ? ovriga.filter(traff).slice(0, 12)
-      : kvittaAlla ? ovriga.slice(0, 40) : ovriga.filter((c) => c.poang > 0).slice(0, Math.max(0, 4 - val.length));
-    return [...val, ...visas].map((c) => `<button class="kvitta-rad ${val.includes(c) ? "vald" : ""}" data-kvitta="${esc(c.nyckel)}" aria-pressed="${val.includes(c)}">
+    const traff = (c) => `${c.mottagare} ${c.etikett} ${c.datum} ${datum(c.datum)} ${fmt(c.oppet)} ${c.oppet}`.toLowerCase().includes(q);
+    // Troliga först, sedan det som ligger närmast i tid.
+    const avstand = (c) => Math.abs(new Date(c.datum) - new Date(k.datum));
+    const ovriga = k.kandidater.filter((c) => !val.includes(c) && (!q || traff(c)))
+      .sort((a, b) => (b.poang > 0) - (a.poang > 0) || (a.poang > 0 ? b.poang - a.poang : avstand(a) - avstand(b)));
+    const visas = ovriga.slice(0, kvittaAlla ? 60 : Math.max(2, 6 - val.length));
+    const rader = [...val, ...visas].map((c) => `<button class="kvitta-rad ${val.includes(c) ? "vald" : ""}" data-kvitta="${esc(c.nyckel)}" aria-pressed="${val.includes(c)}">
         <span class="kvitta-vad"><b>${esc(c.mottagare)}</b><small>${datum(c.datum)} · ${esc(c.etikett)}${c.skal && c.skal !== c.etikett ? ` · <em>${esc(c.skal)}</em>` : ""}</small></span>
-        <span class="kvitta-kr">${fmt(c.oppet)} kr</span></button>`).join("") || `<span class="dampat liten">${q ? "Inget matchar" : "Hittar inget självklart. Sök, eller välj en kategori nedan."}</span>`;
+        <span class="kvitta-kr">${fmt(c.oppet)} kr</span></button>`).join("");
+    const fler = ovriga.length - visas.length;
+    return (rader || `<span class="dampat liten">${q ? "Inget matchar." : k.belopp < 0 ? "Inga insättningar som ryms i köpet." : "Inga köp att kvitta mot."}</span>`)
+      + (fler > 0 && !kvittaAlla ? `<button class="lank dela-upp" data-kvitta-fler>Visa fler (${fler})</button>` : "");
   }
 
   function kvittaLage(k) {
-    const val = valda(k);
-    if (!val.length) return "";
-    const belopp = Math.abs(k.belopp), s = summa(val);
-    if (k.belopp < 0) return s < belopp ? `${fmt(belopp - s)} kr av köpet är kvar att bokföra efteråt.` : "Hela köpet är tillbaka och syns inte som utgift.";
+    const val = valda(k), belopp = Math.abs(k.belopp), s = summa(val);
+    if (k.belopp < 0) return k.kalla === "bokford" ? "Köpets utgift minskar med det som kommit tillbaka."
+      : rest(k) > 0 ? `Din del är <b>${fmt(rest(k))} kr</b>. Välj kategori för den nedan.` : "Allt är tillbaka. Köpet syns inte som utgift.";
     if (s === belopp) return "Går jämnt upp.";
-    if (s > belopp) return `${fmt(s - belopp)} kr är kvar av ${val.length > 1 ? "köpen" : "köpet"} efteråt.`;
+    if (s > belopp) return val.some((c) => c.slag === "ogranskat") ? `${fmt(s - belopp)} kr är kvar av köpet. Du bokför det på nästa kort.`
+      : `${fmt(s - belopp)} kr är kvar av ${val.length > 1 ? "köpen" : "köpet"} efteråt.`;
     return forskott(val) ? `${fmt(belopp - s)} kr mer än utläggen. Det räknas av mot nästa utlägg.`
       : `<span class="neg">${fmt(belopp - s)} kr blir över. Välj ett köp till.</span>`;
   }
@@ -188,42 +243,42 @@
   const kvittaOk = (k) => k.belopp < 0 || summa(valda(k)) >= Math.abs(k.belopp) || forskott(valda(k));
 
   function kvittaFalt(k) {
-    if (!k.kandidater?.length) return "";
-    const val = valda(k), ut = k.belopp < 0;
-    const troliga = k.kandidater.some((c) => c.poang > 0);
-    if (ut && !troliga && !kvittaAlla && !val.length) {
-      return `<div class="falt"><button class="lank dela-upp" id="kvitta-alla">Har pengarna redan kommit tillbaka?</button></div>`;
-    }
+    const val = valda(k), ut = k.belopp < 0, r = rest(k);
     return `<div class="falt">
-          <label>${ut ? "Har pengarna kommit tillbaka?" : "Vad gäller pengarna?"}</label>
+          <label for="kvitta-sok">${ut ? "Vilka pengar har du fått för köpet?" : "Vilket köp gäller pengarna?"}</label>
+          <input type="search" id="kvitta-sok" placeholder="Sök namn, belopp eller datum (K)" value="${esc(kvittaSok)}">
           <div class="kvitta-lista" id="kvitta-lista">${kvittaRader(k)}</div>
           ${val.length ? `<div class="liten" id="kvitta-lage">${kvittaLage(k)}</div>` : ""}
-          ${!ut && !val.length && inlast.length ? `<div class="dampat liten">Saknas köpet? Det kanske inte är inläst än. Senast inläst: ${
-            inlast.map((i) => `${esc(i.namn)} ${kortDatum(i.datum)}`).join(", ")} Hoppa över så länge.</div>` : ""}
-          <div class="rad">
-            <input type="search" id="kvitta-sok" placeholder="${ut ? "Sök inbetalning" : "Sök köp eller utlägg"} (K)" value="${esc(kvittaSok)}" aria-label="Sök att kvitta mot">
-            <button class="lank" id="kvitta-alla">${kvittaAlla ? "Färre" : "Visa alla"}</button>
-            ${val.length ? `<button class="lank" id="kvitta-inget">Inget av dem, välj kategori</button>` : ""}
-          </div>
-        </div>`;
+          ${val.length || !inlast.length ? "" : `<div class="dampat liten">Senast inläst: ${inlast.map((i) => `${esc(i.namn)} ${kortDatum(i.datum)}`).join(", ")}</div>`}
+        </div>
+        ${!ut && !val.length && FORDRINGAR.length ? `<div class="falt">
+          <label>Finns inte köpet i listan? Välj vem som betalat, så räknas det av mot nästa utlägg.</label>
+          <div class="chips">${FORDRINGAR.map(([v, t]) => `<button class="chip ${v === k.delning ? "vald" : ""}" data-delning="${v}">${v === "andra" ? "Vän / annan" : esc(t)}</button>`).join("")}</div>
+        </div>` : ""}
+        ${r > 0 ? kategoriFalt(k, `Kategori för din del, ${fmt(r)} kr`) + delningFalt(k, HUSHALL, "Vem betalar din del?", r) : ""}`;
   }
 
   function valjKvitta(k, nyckel) {
-    const val = valda(k);
-    if (val.some((c) => c.nyckel === nyckel)) k.kvitta = k.kvitta.filter((n) => n !== nyckel);
-    // Täcker valet redan beloppet byter klicket köp. Annars läggs det till.
-    else if (k.belopp < 0 || summa(val) >= Math.abs(k.belopp)) k.kvitta = [nyckel];
+    const val = valda(k), ny = k.kandidater.find((c) => c.nyckel === nyckel), total = Math.abs(k.belopp);
+    k.lage = "kvitta";
+    if (val.includes(ny)) k.kvitta = val.filter((c) => c !== ny).map((c) => c.nyckel);
+    // Får det inte plats ett till byter klicket val. Annars läggs det till.
+    else if (k.belopp < 0 ? summa([...val, ny]) > total : summa(val) >= total) k.kvitta = [nyckel];
     else k.kvitta = [...val.map((c) => c.nyckel), nyckel];
+    if (UTLAGG(k.delning)) k.delning = "privat";
+    if (iFordran(k.konto)) k.konto = "";
     k.rord = true;
     kvittaSok = "";
     rita();
   }
 
   function kopplaKvitta(k) {
-    const rader = () => kortlek.querySelectorAll("[data-kvitta]").forEach((b) => b.onclick = () => valjKvitta(k, b.dataset.kvitta));
+    const rader = () => {
+      kortlek.querySelectorAll("[data-kvitta]").forEach((b) => b.onclick = () => valjKvitta(k, b.dataset.kvitta));
+      const fler = kortlek.querySelector("[data-kvitta-fler]");
+      if (fler) fler.onclick = () => { kvittaAlla = true; el("kvitta-lista").innerHTML = kvittaRader(k); rader(); };
+    };
     rader();
-    if (el("kvitta-alla")) el("kvitta-alla").onclick = () => { kvittaAlla = !kvittaAlla; rita(); };
-    if (el("kvitta-inget")) el("kvitta-inget").onclick = () => { k.kvitta = []; k.rord = true; rita(); };
     const s = el("kvitta-sok");
     if (!s) return;
     s.oninput = () => { kvittaSok = s.value; el("kvitta-lista").innerHTML = kvittaRader(k); rader(); };
@@ -242,6 +297,7 @@
   const avrunda = (v) => Math.round(v * 100) / 100;
 
   function delaUpp(k) {
+    k.lage = "utgift";
     const total = Math.abs(k.belopp);
     k.delar = [{ konto: k.konto, delning: k.delning, belopp: total }, { konto: "", delning: "privat", belopp: 0 }];
     k.rord = true;
@@ -329,9 +385,19 @@
 
   const chip = (c, k) => `<button class="chip ${c.konto.startsWith("Inkomster:") ? "inkomst" : ""} ${c.konto === k.konto ? "vald" : ""}" data-konto="${esc(c.konto)}">${esc(c.namn)}</button>`;
 
+  function valjDelning(k, d) {
+    k.delning = d;
+    if (d !== "andra") k.personer = k.hushall = 1;
+    k.rord = true;
+    rita();
+  }
+
   function koppla(k) {
     kortlek.querySelectorAll("[data-konto]").forEach((b) => b.onclick = () => { k.konto = b.dataset.konto; k.rord = true; sok = ""; rita(); });
-    kortlek.querySelectorAll("[data-delning]").forEach((b) => b.onclick = () => { k.delning = b.dataset.delning; k.rord = true; rita(); });
+    kortlek.querySelectorAll("[data-lage]").forEach((b) => b.onclick = () => bytLage(k, b.dataset.lage));
+    kortlek.querySelectorAll("[data-egen]").forEach((b) => b.onclick = () => { k.egen = b.dataset.egen; k.rord = true; rita(); });
+    el("fler").ontoggle = () => { flerOppen = el("fler").open; };
+    kortlek.querySelectorAll("[data-delning]").forEach((b) => b.onclick = () => valjDelning(k, b.dataset.delning));
     kortlek.querySelectorAll("[data-folj]").forEach((b) => b.onclick = () => {
       k.folj = k.folj === b.dataset.folj ? "" : b.dataset.folj;
       k.rord = true;
@@ -350,17 +416,16 @@
     });
     kopplaKvitta(k);
     el("mottagare").oninput = (e) => { k.mottagare = e.target.value; k.rord = true; };
-    if (valda(k).length) { /* kategorifälten visas inte */ }
-    else if (k.delar) kopplaDelar(k);
-    else kopplaKategori(k);
+    if (k.delar && lage(k) === "utgift") kopplaDelar(k);
+    if (el("dela-upp")) el("dela-upp").onclick = () => delaUpp(k);
+    if (el("kat-sok")) kopplaKategori(k);
     el("hoppa").onclick = hoppa;
-    el("parkera").onclick = parkera;
+    if (el("parkera")) el("parkera").onclick = parkera;
     el("godkann").onclick = godkann;
     swipe(el("kort"));
   }
 
   function kopplaKategori(k) {
-    el("dela-upp").onclick = () => delaUpp(k);
     el("visa-alla").onclick = () => { visaAlla = !visaAlla; rita(); };
     const s = el("kat-sok");
     s.oninput = (e) => {
@@ -381,27 +446,24 @@
   async function godkann() {
     const k = kort[0];
     if (!k) return;
-    if (!kanGodkannas(k)) return api.status(valda(k).length ? "Välj köp som täcker hela beloppet." : "Välj en kategori först (tryck /).", true);
+    if (!kanGodkannas(k)) return api.status(saknas(k), true);
     const val = valda(k);
     await flyg("hoger");
     try {
       if (val.length) {
-        const ut = k.belopp < 0;  // från köpet: inbetalningen kvittas mot det
-        const inId = ut ? val[0].nyckel.split("|")[0] : k.id;
-        const j = await api.post("/api/kvitta-mot", { id: inId, mot: ut ? [k.id + "|ogranskat"] : k.kvitta.filter((n) => val.some((c) => c.nyckel === n)),
-          mottagare: ut ? "" : k.mottagare, manad: !ut && k.manad && k.manad !== k.datum.slice(0, 7) ? k.manad : "" });
-        angra.push({ id: inId, tidigare: j.tidigare, kort: k, kvittad: true });
+        const ut = k.belopp < 0;
+        const j = ut ? await api.post("/api/godkann", { ...bokforing(k), kvitta: val.map((c) => c.nyckel.split("|")[0]) })
+          : await api.post("/api/kvitta-mot", { id: k.id, mot: k.kvitta.filter((n) => val.some((c) => c.nyckel === n)), mottagare: k.mottagare, manad: bokforing(k).manad });
+        angra.push({ id: k.id, tidigare: j.tidigare, kort: k, kvittad: true });
         kvittaSok = ""; kvittaAlla = false;
         klara++;
-        if (window.ANDRA) kort.shift();
-        else await uppdateraForslag();
+        if (window.ANDRA) { kort.shift(); rita(); }
+        // Är en del av ett ogranskat köp kvar kommer det som nästa kort.
+        else await uppdateraForslag(ut ? "" : val.find((c) => c.slag === "ogranskat")?.nyckel.split("|")[0]);
         api.status(`Kvittat: ${ut ? k.mottagare : val.map((c) => c.mottagare).join(", ")}. Ångra med Z.`);
         return;
       }
-      const j = await api.post("/api/godkann", { id: k.id, konto: k.konto, delning: k.delning, folj: k.folj || "", mottagare: k.mottagare,
-        manad: k.manad && k.manad !== k.datum.slice(0, 7) ? k.manad : "",
-        personer: (k.personer || 1) > 1 ? { antal: k.personer, hushall: k.hushall || 1 } : null,
-        delar: k.delar ? k.delar.map((d) => ({ konto: d.konto, delning: d.delning, belopp: tal(d.belopp) })) : null });
+      const j = await api.post("/api/godkann", bokforing(k));
       angra.push({ id: k.id, tidigare: j.tidigare, kort: k });
       kort.shift();
       klara++;
@@ -414,9 +476,10 @@
   }
 
   // Det du nyss godkände kan ändra förslagen för resten (samma butik).
-  async function uppdateraForslag() {
+  async function uppdateraForslag(nast = "") {
     const j = await api.get("/api/granska" + (window.MANAD ? "?manad=" + window.MANAD : ""));
     const nya = Object.fromEntries(j.kort.map((x) => [x.id, x]));
+    if (nya[nast]) kort = [nya[nast], ...kort.filter((k) => k.id !== nast)];  // kan ha varit parkerat
     kategorier = j.kategorier;
     kort = kort.filter((k) => nya[k.id]).map((k) => {
       const ny = nya[k.id];
@@ -426,14 +489,29 @@
     rita();
   }
 
-  function kanGodkannas(k) {
-    if (valda(k).length) return kvittaOk(k);
-    const ok = (d) => Boolean(d.konto) || !["privat", "delat"].includes(d.delning);
-    if (k.delar) return k.delar.every((d) => ok(d) && tal(d.belopp) > 0) && rakna(k) > 0;
-    // Delat med fler personer: hushållets del måste ha en kategori.
-    if ((k.personer || 1) > 1) return Boolean(k.konto) && k.delning !== "andra";
-    return ok(k);
+  // Det som bokförs för kortet, enligt läget.
+  function bokforing(k) {
+    const l = lage(k), delas = l === "utlagg" && k.delning === "andra" && (k.personer || 1) > 1;
+    const hela = UTLAGG(k.delning) && !delas;  // hela beloppet är en fordran, ingen kategori
+    return { id: k.id, konto: hela ? "" : k.konto, delning: delas ? k.egen || "privat" : k.delning, folj: k.folj || "", mottagare: k.mottagare,
+      manad: k.manad && k.manad !== k.datum.slice(0, 7) ? k.manad : "",
+      personer: delas ? { antal: k.personer, hushall: Math.min(k.hushall || 1, k.personer - 1) } : null,
+      delar: l === "utgift" && k.delar ? k.delar.map((d) => ({ konto: d.konto, delning: d.delning, belopp: tal(d.belopp) })) : null };
   }
+
+  // Vad som fattas för att kunna godkänna, eller tomt.
+  function saknas(k) {
+    const l = lage(k), val = valda(k), kategori = "Välj en kategori först (tryck /).";
+    const harKategori = k.konto || k.delning === "partner";
+    if (l === "kvitta") {
+      if (k.belopp < 0) return !val.length ? "Välj pengarna du fått." : rest(k) > 0 && !harKategori ? kategori : "";
+      return val.length ? (kvittaOk(k) ? "" : "Välj köp som täcker hela beloppet.") : k.delning && UTLAGG(k.delning) ? "" : "Välj köpet som pengarna gäller.";
+    }
+    if (l === "utlagg") return !k.delning || !UTLAGG(k.delning) ? "Välj vem som ska betala tillbaka." : (k.personer || 1) > 1 && !k.konto ? kategori : "";
+    if (k.delar) return k.delar.every((d) => (d.konto || !["privat", "delat"].includes(d.delning)) && tal(d.belopp) > 0) && rakna(k) > 0 ? "" : "Fyll i alla rader.";
+    return harKategori ? "" : kategori;
+  }
+  const kanGodkannas = (k) => !saknas(k);
 
   async function parkera() {
     const k = kort[0];
@@ -513,7 +591,7 @@
     let x0 = null;
     let dx = 0;
     kortEl.addEventListener("pointerdown", (e) => {
-      if (e.target.closest("button, input, select")) return;
+      if (e.target.closest("button, input, select, summary, label")) return;
       x0 = e.clientX;
       kortEl.setPointerCapture(e.pointerId);
       kortEl.style.transition = "none";
@@ -556,14 +634,19 @@
     }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     // På en fokuserad knapp eller länk ska Enter/pilar göra det knappen gör, inte godkänna kortet.
-    if (e.target.closest("button, a") && ["Enter", " ", "ArrowLeft", "ArrowRight"].includes(e.key)) return;
+    if (e.target.closest("button, a, summary") && ["Enter", " ", "ArrowLeft", "ArrowRight"].includes(e.key)) return;
     const k = kort[0];
     if (e.key === "ArrowRight" || e.key === "Enter") { e.preventDefault(); godkann(); }
     else if (e.key === "ArrowLeft") hoppa();
-    else if (k && !k.delar && !valda(k).length && /^[1-9]$/.test(e.key) && window.DELNINGAR[+e.key - 1]) { k.delning = window.DELNINGAR[+e.key - 1][0]; k.rord = true; rita(); }
+    else if (k && !k.delar && !valda(k).length && /^[1-9]$/.test(e.key) && window.DELNINGAR[+e.key - 1]) {
+      const d = window.DELNINGAR[+e.key - 1][0];
+      if (k.belopp < 0 && UTLAGG(d) !== (lage(k) === "utlagg")) bytLage(k, UTLAGG(d) ? "utlagg" : "utgift");
+      else if (k.belopp > 0 && UTLAGG(d) !== (lage(k) === "kvitta")) bytLage(k, UTLAGG(d) ? "kvitta" : "utgift");
+      valjDelning(k, d);
+    }
     else if (e.key === "/") { e.preventDefault(); el("kat-sok")?.focus(); }
-    else if (e.key.toLowerCase() === "k") { e.preventDefault(); if (!el("kvitta-sok")) el("kvitta-alla")?.click(); el("kvitta-sok")?.focus(); }
-    else if (e.key.toLowerCase() === "f") { e.preventDefault(); el("folj")?.focus(); }
+    else if (e.key.toLowerCase() === "k") { e.preventDefault(); if (k && lage(k) !== "kvitta") bytLage(k, "kvitta"); el("kvitta-sok")?.focus(); }
+    else if (e.key.toLowerCase() === "f") { e.preventDefault(); if (el("fler")) el("fler").open = true; el("folj")?.focus(); }
     else if (e.key.toLowerCase() === "z") angraSenaste();
     else if (e.key.toLowerCase() === "p") parkera();
   });

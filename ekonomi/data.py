@@ -288,6 +288,8 @@ class Bok:
             elif personer and int(personer.get("antal") or 1) > 1:
                 poster = [*self._delat_med_andra(bank, konto, delning, personer, meta)]
             else:
+                if not konto and delning == "partner" and self.cfg.partner:
+                    konto = self.cfg.partner.konto
                 if not konto:
                     if delning not in self.cfg.fordringar:
                         raise ValueError("Välj en kategori")
