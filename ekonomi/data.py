@@ -14,7 +14,7 @@ from pathlib import Path
 
 from beancount import loader
 
-from . import bok, config
+from . import bok, config, kvittning
 from .forslag import OKATEGORISERAT, delning_av, motor
 
 EXCELPOSTER = "excelposter.csv"  # historik/: varje tal i Excel-kassabokens formler, se excel.skriv_excelposter
@@ -185,24 +185,6 @@ class Bok:
         return ut
 
     # ------------------------------------------------------------ granska
-    @staticmethod
-    def _swish_for(belopp: Decimal, oppna: list[dict]) -> dict | None:
-        """Det öppna utlägget där beloppet är en persons del (eller två-tre personers), med lite avrundning."""
-        for o in sorted(oppna, key=lambda o: o["datum"], reverse=True):
-            per = o["per_person"]
-            for antal in (1, 2, 3):
-                if abs(belopp - per * antal) <= max(Decimal(2), per * antal * Decimal("0.02")) and belopp <= o["belopp"] + 2:
-                    return {**o, "antal_pers": antal}
-        return None
-
-    def _kop_per_butik(self) -> dict[str, list]:
-        """Granskade köp (pengar ut) per butik, för att känna igen returer."""
-        ut: dict[str, list] = defaultdict(list)
-        for e in self.tx():
-            if e.flag == "*" and "text" in e.meta and self.bankpost(e).units.number < 0:
-                ut[self._nyckel(e)].append(e)
-        return ut
-
     def _rad_i_kop(self, kop, belopp: Decimal) -> tuple[str, str] | None:
         """Raden i ett uppdelat köp som har samma belopp som returen, som (kategori, delning)."""
         behall = Decimal(1) - Decimal(str(self.cfg.andel_partner))
@@ -218,24 +200,9 @@ class Bok:
                 return p.account, foretag[p.account]
         return None
 
-    def _retur_av(self, e, belopp: Decimal, kop: dict[str, list]):
-        """Köpet en återbetalning troligen hör till: samma butik och före returen.
-        Hela köpet med samma belopp går först, sedan en rad i ett uppdelat köp, annars det senaste köpet."""
-        kandidater = sorted((k for k in kop.get(self._nyckel(e), []) if k.date <= e.date), key=lambda k: k.date, reverse=True)
-        for k in kandidater:
-            if -self.bankpost(k).units.number == belopp:
-                return k, "hela", None
-        for k in kandidater:
-            if rad := self._rad_i_kop(k, belopp):
-                return k, "rad", rad
-        return (kandidater[0], "annat", None) if kandidater else (None, "", None)
-
     def att_granska(self, manad: str | None = None, andra_id: str | None = None) -> list[dict]:
         """Korten i Granska. Med andra_id=<id>: bara den transaktionen, även om den redan är bokförd."""
         ut = []
-        kop = self._kop_per_butik()
-        oppna_folj = {u["nyckel"] for u in self.uppfoljningar()}
-        andra = [o for f in self.foretagssaldon() if f["nyckel"] == "andra" for o in f["oppna"] if o["per_person"]]
         for e in self.tx():
             if andra_id:
                 if e.meta.get("id") != andra_id:
@@ -248,7 +215,8 @@ class Bok:
                 if e.meta.get("parkerad"):
                     continue
             bp = self.bankpost(e)
-            belopp = bp.units.number
+            hela, tillbaka = bp.units.number, kvittning.aterbetalt(self, e)
+            belopp = hela + tillbaka  # har en del redan kommit tillbaka granskas bara resten
             kort = e.meta.get("kortmedlem", "")
             # Förslaget räknas om varje gång så att det du nyss godkänt påverkar resten direkt.
             f = self.motor.foresla(e.meta.get("text", ""), kort, e.meta.get("mcc", ""), belopp > 0)
@@ -256,23 +224,10 @@ class Bok:
                 res = delning_av([(p.account, p.units.number) for p in e.postings if p is not bp], self.cfg)
                 if res and res[0] != OKATEGORISERAT:
                     f.konto, f.delning = res
-            retur = None
-            if belopp > 0 and f.kalla not in ("regel", "historik"):
-                # Pengar in från en butik du köpt i = retur: samma kategori och delning som köpet, så det tar ut varandra.
-                orig, typ, rad = self._retur_av(e, belopp, kop)
-                res = rad or (orig and delning_av(
-                    [(p.account, p.units.number) for p in orig.postings if p is not self.bankpost(orig)], self.cfg))
-                if orig is not None and res:
-                    f.konto, f.delning, f.kalla = res[0], res[1], "retur"
-                    f.sakerhet = {"hela": 0.9, "rad": 0.8}.get(typ, 0.5)
-                    retur = {"datum": orig.date.isoformat(), "belopp": sek(-self.bankpost(orig).units.number, 2),
-                             "typ": typ, "folj": orig.meta["id"] if orig.meta.get("id") in oppna_folj else "",
-                             "folj_text": orig.meta.get("uppfoljning", "")}
-            if belopp > 0 and retur is None and f.kalla not in ("regel", "historik") and (u := self._swish_for(belopp, andra)):
-                # Pengar in som passar en persons del av något du lagt ut för flera: föreslå återbetalning.
-                f.konto, f.delning, f.kalla, f.sakerhet = "", "andra", "tillbaka", 0.8
-                retur = {"datum": u["datum"].isoformat(), "belopp": sek(u["per_person"], 2), "typ": "andel",
-                         "mottagare": u["mottagare"], "delas": u["delas"], "personer": u["antal_pers"], "folj": "", "folj_text": ""}
+            kandidater, forval = [], []
+            if f.kalla != "regel" or andra_id:
+                kandidater, forval = (kvittning.kop_att_kvitta(self, e, f.delning) if belopp > 0
+                                      else kvittning.inbetalningar_for(self, e))
             delar = None
             if andra_id and e.flag != bok.FLAGGA_GRANSKA:
                 # Redan bokförd: visa det som står i bokföringen, inte ett nytt förslag.
@@ -280,10 +235,13 @@ class Bok:
                 res = delning_av(ovr, self.cfg)
                 if res:
                     f.konto, f.delning = res
-                f.kalla, f.sakerhet, retur = "bokford", 1.0, None
+                f.kalla, f.sakerhet = "bokford", 1.0
+                forval = forval if e.meta.get("kvittar") else []
                 kat = [(k, n) for k, n in ovr if not k.startswith("Tillgångar:Fordringar")]
                 if len(kat) > 1:  # uppdelat köp: visa raderna
                     delar = [{"konto": k, "delning": "privat", "belopp": f"{abs(n):.2f}".replace(".", ",")} for k, n in kat]
+            if forval:
+                f.kalla, f.sakerhet = ("bokford", 1.0) if f.kalla == "bokford" else ("kvitta", 0.9)
             if f.konto == OKATEGORISERAT:
                 f.konto = ""  # inget förval: användaren måste välja
             liknande = len(self.motor.exakt.get((self._nyckel(e), belopp > 0), []))
@@ -294,10 +252,12 @@ class Bok:
                 "valuta": e.meta.get("valuta", ""), "belopp": float(belopp), "belopp_text": sek(belopp, 2),
                 "bank": self.bankkonton().get(bp.account, bp.account), "kort": kort,
                 "konto": f.konto, "delning": f.delning, "kalla": f.kalla, "sakerhet": f.sakerhet, "liknande": liknande,
-                "notering": e.narration or "", "retur": retur, **({"delar": delar} if delar else {}),
+                "notering": e.narration or "",
+                "kandidater": kvittning.for_webben(kandidater), "kvitta": forval,
+                "tillbaka": float(tillbaka), "hela_text": sek(abs(hela), 2), **({"delar": delar} if delar else {}),
                 **({"andras": True, "bankmanad": e.meta.get("bankdatum", str(e.date))[:7]} if andra_id else {}),
             })
-        rang = {"regel": 0, "historik": 1, "retur": 2, "liknande": 3, "bransch": 4, "inget": 5}
+        rang = {"regel": 0, "historik": 1, "kvitta": 2, "liknande": 3, "bransch": 4, "inget": 5}
 
         def ordning(r):
             sakert = sakert_forslag(r)
@@ -311,42 +271,51 @@ class Bok:
 
     def godkann(self, id_: str, konto: str, delning: str, folj: str = "", mottagare: str = "", notering: str = "",
                 auto: bool = False, manad: str = "", delar: list[dict] | None = None,
-                personer: dict | None = None) -> str:
-        """Bokför en granskad transaktion. Returnerar den gamla texten så att det går att ångra."""
+                personer: dict | None = None) -> list[dict]:
+        """Bokför en granskad transaktion. Returnerar de gamla texterna så att det går att ångra."""
         with self._lock:
             self.ladda()
             e = self.hitta(id_)
+            fore = kvittning.bild(self, [id_, *kvittning.berorda(self, e)])
             bp = self.bankpost(e)
-            meta = {k: v for k, v in e.meta.items()
-                    if k not in ("filename", "lineno", "forslag", "uppfoljning", "parkerad", "parkerad_anledning")
-                    and not k.startswith("__")}
-            bank = bp.units.number
+            meta = kvittning.ren_meta(e)
+            tillbaka = kvittning.aterbetalt(self, e)
+            bank = bp.units.number + tillbaka
+            if not bank:
+                raise ValueError("Hela köpet är kvittat. Ändra på inbetalningen i stället.")
             if delar:
-                poster = [(bp.account, bank), *self._uppdelade_poster(bank, delar)]
+                poster = [*self._uppdelade_poster(bank, delar)]
             elif personer and int(personer.get("antal") or 1) > 1:
-                poster = [(bp.account, bank), *self._delat_med_andra(bank, konto, delning, personer, meta)]
+                poster = [*self._delat_med_andra(bank, konto, delning, personer, meta)]
             else:
                 if not konto:
                     if delning not in self.cfg.fordringar:
                         raise ValueError("Välj en kategori")
                     konto = self.cfg.fordringar[delning]
-                poster = [(bp.account, bank), *bok.motposter(bank, konto, delning, self.cfg)]
+                poster = [*bok.motposter(bank, konto, delning, self.cfg)]
+            if tillbaka:
+                poster.append((self.cfg.fordringar["andra"], tillbaka))
+            poster.insert(0, (bp.account, bp.units.number))
             if auto:
                 meta["bokford"] = "regel"
             folj = (folj or "").strip()
             if folj:
                 meta["uppfoljning"] = folj
             taggar = sorted((set(e.tags or ()) - {bok.TAGG_FOLJUPP}) | ({bok.TAGG_FOLJUPP} if folj else set()))
-            datum = e.date
-            if manad and manad != e.date.strftime("%Y-%m"):
-                # Bokförs i en annan månad än banken: bankens datum sparas så att inläsningen stämmer.
-                start, slut = self.granser(manad)
-                datum = start.replace(day=min(e.date.day, slut.day))
-                meta.setdefault("bankdatum", e.date.isoformat())
-            ny = bok.formatera(datum, "*", mottagare or e.payee or "", meta, poster, taggar, notering or e.narration or "")
-            gammal = bok.ersatt_id(Path(e.meta["filename"]), id_, ny)
+            datum = self.bokforingsdatum(e, manad, meta)
+            ny = bok.formatera(datum, "*", mottagare or e.payee or "", meta, poster, taggar, notering or kvittning.ren_notering(e))
+            kvittning.losgor(self, e)  # var den kvittad gäller inte det längre
+            bok.ersatt_id(Path(e.meta["filename"]), id_, ny)
             self.ladda(tvinga=True)
-            return gammal
+            return fore
+
+    def bokforingsdatum(self, e, manad: str, meta: dict) -> dt.date:
+        """Datumet i vald månad. Bankens datum sparas i meta så att inläsningen stämmer."""
+        if not manad or manad == e.date.strftime("%Y-%m"):
+            return e.date
+        start, slut = self.granser(manad)
+        meta.setdefault("bankdatum", e.date.isoformat())
+        return start.replace(day=min(e.date.day, slut.day))
 
     def _delat_med_andra(self, bank: Decimal, konto: str, delning: str, personer: dict, meta: dict) -> list:
         """Du betalade för fler, t.ex. en middag för 6: hushållets del blir utgift, resten en fordran på Andra
@@ -517,10 +486,11 @@ class Bok:
                     n += 1
             return n
 
-    def angra(self, id_: str, text: str) -> None:
+    def angra(self, id_: str, fore: list[dict]) -> None:
+        """Återställ transaktionerna till texterna från godkann() eller kvitta_mot()."""
         with self._lock:
-            e = self.hitta(id_)
-            bok.ersatt_id(Path(e.meta["filename"]), id_, text)
+            for f in fore:
+                bok.ersatt_id(Path(self.hitta(f["id"]).meta["filename"]), f["id"], f["text"])
             self.ladda(tvinga=True)
 
     # ------------------------------------------------------------ översikt
@@ -597,23 +567,38 @@ class Bok:
                 f.write(text)
             self.ladda(tvinga=True)
 
-    def foretagssaldon(self) -> list[dict]:
-        """Utlägg att få tillbaka per företag, med de köp som ännu inte täckts av en inbetalning."""
+    def foretagssaldon(self, utom=None) -> list[dict]:
+        """Utlägg att få tillbaka per företag, med de köp som ännu inte täckts av en inbetalning.
+        utom: en inbetalning som inte ska räknas (när man väljer vad den gäller)."""
         ut = []
         for nyckel, konto in self.cfg.fordringar.items():
-            poster = sorted(((e, p.units.number) for e in self.tx() for p in e.postings if p.account == konto),
+            poster = sorted(((e, p.units.number) for e in self.tx() if e is not utom for p in e.postings if p.account == konto),
                             key=lambda t: t[0].date)
             saldo = sum((n for _, n in poster), Decimal(0))
-            # Inbetalningar täcker de äldsta utläggen först; det som återstår är öppet.
-            kvar, oppna = -sum((n for _, n in poster if n < 0), Decimal(0)), []
+            # Kvittade inbetalningar täcker just sina köp. Övriga täcker de äldsta utläggen först.
+            slag = {nyckel, kvittning.OGRANSKAT} if nyckel == "andra" else {nyckel}
+            lank: dict[str, Decimal] = defaultdict(Decimal)
+            for (kop, s), n in kvittning.lankat(self, utom).items():
+                if s in slag:
+                    lank[kop] += n
+            kvar, rester = -sum((n for _, n in poster if n < 0), Decimal(0)), []
             for e, n in poster:
-                if n <= 0:
-                    continue
-                tackt = min(kvar, n)
+                if n > 0:
+                    k = kvittning.kop_nyckel(e)
+                    direkt = min(lank[k], n) if e.flag != bok.FLAGGA_GRANSKA else Decimal(0)
+                    lank[k] -= direkt
+                    kvar -= direkt
+                    rester.append((e, n - direkt))
+            # Delvis återbetalda köp som inte granskats än: pengarna väntar på sitt köp.
+            kvar -= sum((lank[kvittning.kop_nyckel(e)] for e in self.tx()
+                         if e.flag == bok.FLAGGA_GRANSKA and lank.get(kvittning.kop_nyckel(e))), Decimal(0))
+            oppna = []
+            for e, n in rester:
+                tackt = max(min(kvar, n), Decimal(0))
                 kvar -= tackt
                 if n - tackt:
                     oppna.append({"datum": e.date, "mottagare": e.payee or e.meta.get("text", ""), "belopp": n - tackt,
-                                  "prel": e.flag == bok.FLAGGA_GRANSKA, "id": e.meta.get("id", ""),
+                                  "prel": e.flag == bok.FLAGGA_GRANSKA, "id": e.meta.get("id", ""), "kop": e,
                                   "per_person": Decimal(e.meta["per_person"]) if e.meta.get("per_person") else None,
                                   "delas": e.meta.get("delas", "")})
             ut.append({"nyckel": nyckel, "namn": self.cfg.delning.get(nyckel, nyckel).split(" (")[0],

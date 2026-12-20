@@ -226,6 +226,12 @@ def _hitta_id(rader: list[str], id_: str) -> tuple[int, int]:
     raise KeyError(f"Hittar inte transaktionen {id_}")
 
 
+def hamta_id(fil: Path, id_: str) -> str:
+    rader = fil.read_text(encoding="utf-8").splitlines(keepends=True)
+    start, slut = _hitta_id(rader, id_)
+    return "".join(rader[start:slut])
+
+
 def ersatt_id(fil: Path, id_: str, ny: str) -> str:
     """Byt ut posten med givet id. Returnerar den gamla texten (för ångra)."""
     rader = fil.read_text(encoding="utf-8").splitlines(keepends=True)

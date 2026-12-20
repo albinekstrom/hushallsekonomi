@@ -153,6 +153,8 @@ def exempel_fran_ledger(entries, cfg: Config) -> list[Exempel]:
     for e in entries:
         if not isinstance(e, Transaction) or e.flag != "*" or "text" not in e.meta:
             continue
+        if e.meta.get("kvittar") or e.meta.get("kvittad"):
+            continue  # säger inget om vilken kategori butiken brukar ha
         poster = [(p.account, p.units.number) for p in e.postings if p.account not in bankkonton and p.units]
         bank = next((p.units.number for p in e.postings if p.account in bankkonton), Decimal(0))
         if (res := delning_av(poster, cfg)) is None:

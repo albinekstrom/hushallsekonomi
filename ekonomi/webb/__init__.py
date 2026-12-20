@@ -9,6 +9,7 @@ from pathlib import Path
 from flask import Flask, jsonify, redirect, render_template, request
 from werkzeug.exceptions import HTTPException
 
+from .. import kvittning
 from ..data import Bok, bokforingsar, delningar, sakert_forslag, sek
 
 
@@ -140,8 +141,6 @@ def skapa_app(rot: Path, fava_url: str | None = None) -> Flask:
         d = request.get_json()
         gammal = b.godkann(d["id"], d["konto"], d["delning"], d.get("folj", ""), d.get("mottagare", ""), d.get("notering", ""),
                            manad=d.get("manad", ""), delar=d.get("delar") or None, personer=d.get("personer") or None)
-        if d.get("stang_folj"):  # returen kom: uppföljningen "Återbetalning" på köpet är klar
-            b.stang_uppfoljning(d["stang_folj"])
         return ok(tidigare=gammal)
 
     @app.post("/api/godkann-alla")
@@ -152,6 +151,12 @@ def skapa_app(rot: Path, fava_url: str | None = None) -> Flask:
             if k["id"] in ids and sakert_forslag(k):
                 klara.append({"id": k["id"], "tidigare": b.godkann(k["id"], k["konto"], k["delning"])})
         return ok(klara=klara)
+
+    @app.post("/api/kvitta-mot")
+    def api_kvitta_mot():
+        """Pengar in (id) kvittas mot ett eller flera köp."""
+        d = request.get_json()
+        return ok(tidigare=kvittning.kvitta_mot(b, d["id"], d.get("mot") or [], d.get("mottagare", ""), d.get("manad", "")))
 
     @app.post("/api/kvitta")
     def api_kvitta():

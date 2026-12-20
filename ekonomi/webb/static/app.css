@@ -254,3 +254,19 @@ table.parkerade { margin: .8rem 0 1rem; text-align: left; }
 table.transaktioner tr.excel td { color: var(--text-ljus); }
 table.kassabok td a.cell { color: inherit; text-decoration: none; }
 table.kassabok td a.cell:hover { text-decoration: underline; }
+
+/* kvittning i Granska */
+.kvitta-lista { display: flex; flex-direction: column; gap: .3rem; }
+.kvitta-rad { display: flex; justify-content: space-between; align-items: center; gap: .8rem; width: 100%; padding: .5rem .7rem;
+  text-align: left; background: #fff; color: var(--text); border: 1px solid var(--kant); }
+.kvitta-rad:hover { background: var(--bakgrund-mork); color: var(--text); }
+.kvitta-rad.vald { background: #e8f4ec; border-color: var(--gron); box-shadow: inset 0 0 0 1px var(--gron); }
+.kvitta-vad { display: flex; flex-direction: column; min-width: 0; }
+.kvitta-vad b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kvitta-vad small { color: var(--text-ljus); }
+.kvitta-vad em { font-style: normal; color: var(--gron); }
+.kvitta-kr { font-family: var(--mono); font-size: .92rem; white-space: nowrap; }
+.tillbaka { margin: 0 0 .6rem; padding: .4rem .6rem; background: #e8f4ec; border: 1px solid #a9d3b8; color: #1d5a37; font-size: .9rem; }
+@media (max-width: 600px) {
+  #delning { grid-template-columns: repeat(3, 1fr) !important; }
+}
