@@ -26,12 +26,14 @@
   const namn = (konto) => kategorier.find((k) => k.konto === konto)?.namn || konto.split(":").pop();
 
   let parkerade = [];
+  let inlast = [];        // senaste transaktionen per bankkonto
   const tillbaka = () => window.ANDRA ? "/transaktioner/" + (window.MANAD || "") : window.MANAD ? "/manad/" + window.MANAD : "/";
 
   async function ladda() {
     const j = await api.get("/api/granska" + (window.ANDRA ? "?andra=" + window.ANDRA : window.MANAD ? "?manad=" + window.MANAD : ""));
     kort = j.kort;
     parkerade = j.parkerade || [];
+    inlast = j.inlast || [];
     if (forst) kort.sort((a, b) => (b.id === forst) - (a.id === forst));
     kategorier = j.kategorier;
     manader = j.manader;
@@ -196,6 +198,8 @@
           <label>${ut ? "Har pengarna kommit tillbaka?" : "Vad gäller pengarna?"}</label>
           <div class="kvitta-lista" id="kvitta-lista">${kvittaRader(k)}</div>
           ${val.length ? `<div class="liten" id="kvitta-lage">${kvittaLage(k)}</div>` : ""}
+          ${!ut && !val.length && inlast.length ? `<div class="dampat liten">Saknas köpet? Det kanske inte är inläst än. Senast inläst: ${
+            inlast.map((i) => `${esc(i.namn)} ${kortDatum(i.datum)}`).join(", ")} Hoppa över så länge.</div>` : ""}
           <div class="rad">
             <input type="search" id="kvitta-sok" placeholder="${ut ? "Sök inbetalning" : "Sök köp eller utlägg"} (K)" value="${esc(kvittaSok)}" aria-label="Sök att kvitta mot">
             <button class="lank" id="kvitta-alla">${kvittaAlla ? "Färre" : "Visa alla"}</button>
@@ -450,11 +454,19 @@
 
   async function hoppa() {
     if (window.ANDRA) { location.href = tillbaka(); return; }
-    if (kort.length < 2) return;
+    if (!kort.length) return;
+    const k = kort[0];
+    if (kort.length < 2) { api.status("Det är det enda kortet kvar. Det ligger kvar här till nästa gång."); return; }
     kvittaSok = ""; kvittaAlla = false;
     await flyg("vanster");
     kort.push(kort.shift());
     rita();
+    if (forst) history.replaceState(null, "", location.pathname);  // annars kommer kortet först igen vid omladdning
+    try {
+      await api.post("/api/hoppa", { id: k.id });
+    } catch (e) {
+      api.status(e.message, true);
+    }
   }
 
   async function angraSenaste() {
@@ -561,6 +573,7 @@
 
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const fmt = (v) => v.toLocaleString("sv-SE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const kortDatum = (d) => new Date(d).toLocaleDateString("sv-SE", { day: "numeric", month: "short" });
   const datum = (d) => new Date(d).toLocaleDateString("sv-SE", { weekday: "short", day: "numeric", month: "short" });
 
   ladda().catch((e) => api.status(e.message, true));

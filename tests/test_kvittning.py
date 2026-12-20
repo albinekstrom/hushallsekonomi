@@ -156,3 +156,30 @@ def test_api(b):
     assert j["ok"] and c.get("/api/granska").json["kort"] == []
     assert c.post("/api/angra", json={"id": "i1", "tidigare": j["tidigare"]}).json["ok"]
     assert len(c.get("/api/granska").json["kort"]) == 2
+
+
+def test_hoppa_over_sparas_sist(b):
+    for i in (1, 2, 3):
+        rad(b, f"k{i}", i, f"BUTIK {i}", -100 * i)
+    ids = lambda: [k["id"] for k in Bok(b.rot).att_granska()]  # ny läsning från disk, som efter omladdning
+    assert ids() == ["k1", "k2", "k3"]
+    b.hoppa_over("k1")
+    assert ids() == ["k2", "k3", "k1"]
+    b.hoppa_over("k2")
+    b.hoppa_over("k1")
+    assert ids() == ["k3", "k2", "k1"]
+    b.godkann("k1", "Utgifter:Mat", "privat")
+    b.hoppa_over("k1")  # redan granskad: inget händer
+    assert filtext(b).count("hoppad") == 1 and not b.fel
+
+
+def test_swish_for_halva_kopet_foreslas_men_valjs_inte(b):
+    rad(b, "k1", 10, "RESTAURANG", -808)
+    rad(b, "i1", 12, "46700000000", 404)
+    k = kort(b, "i1")
+    assert k["kandidater"][0]["nyckel"] == "k1|ogranskat" and k["kandidater"][0]["skal"].startswith("Hälften av 808")
+    assert k["kvitta"] == []
+    assert kort(b, "k1")["kandidater"][0]["skal"].startswith("Hälften")
+    kvittning.kvitta_mot(b, "i1", ["k1|ogranskat"])
+    b.godkann("k1", "Utgifter:Mat", "privat")
+    assert saldo(b, "Utgifter:Mat") == 404 and saldo(b, "Tillgångar:Fordringar:Andra") == 0

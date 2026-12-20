@@ -23,6 +23,7 @@ from .forslag import OKATEGORISERAT, nyckel
 KATEGORI, OGRANSKAT = "kategori", "ogranskat"
 NOT_IN, NOT_UT = "Kvittat mot ", "Pengarna tillbaka"
 DAGAR_BAK, DAGAR_FRAM = 365, 5  # köpet kan dyka upp på kortet några dagar efter en Swish
+DAGAR_ANDEL = 30  # så nära i tid ska en Swish ligga för att gissas vara en del av köpet
 FORVAL = 60  # från den här poängen är kandidaten förvald
 
 
@@ -69,6 +70,17 @@ def _samma_part(a: str, c: str) -> bool:
 def _kategoriposter(b, kop) -> list[tuple[str, Decimal]]:
     bp, foretag = b.bankpost(kop), set(b.cfg.fordringar.values())
     return [(p.account, p.units.number) for p in kop.postings if p is not bp and p.account not in foretag]
+
+
+def _andel(kop, pengar, av: Decimal, belopp: Decimal) -> dict:
+    """Någon swishar sin del av ett köp du nyss betalade: hälften, en tredjedel eller en fjärdedel.
+    Poängen är under FORVAL: det kan vara en slump, så du väljer själv."""
+    from .data import sek
+    if abs((pengar.date - kop.date).days) <= DAGAR_ANDEL:
+        for n, namn in ((2, "Hälften"), (3, "En tredjedel"), (4, "En fjärdedel")):
+            if abs(av / n - belopp) <= 1:
+                return {"poang": 52 - n, "skal": f"{namn} av {sek(av)} kr"}
+    return {}
 
 
 def _kandidat(kop, slag: str, oppet: Decimal, **kw) -> dict:
@@ -131,6 +143,8 @@ def kop_att_kvitta(b, e, delning: str = "") -> tuple[list[dict], list[str]]:
             k.update(poang=60, skal="Samma butik")
         elif k["oppet"] == belopp:
             k.update(poang=40, skal="Samma belopp")
+        else:
+            k.update(_andel(kop, e, -bank, belopp))
         ut.append(k)
     ut.sort(key=lambda k: (k["poang"], k["datum"]), reverse=True)
 
@@ -172,6 +186,8 @@ def inbetalningar_for(b, kop) -> tuple[list[dict], list[str]]:
             k.update(poang=100 if belopp == oppet else 60, skal="Samma butik och belopp" if belopp == oppet else "Samma butik")
         elif belopp == oppet:
             k.update(poang=40, skal="Samma belopp")
+        else:
+            k.update(_andel(kop, e, -b.bankpost(kop).units.number, belopp))
         ut.append(k)
     ut.sort(key=lambda k: (k["poang"], k["datum"]), reverse=True)
     return ut, [k["nyckel"] for k in ut[:1] if k["poang"] >= FORVAL]
@@ -205,7 +221,7 @@ def _motposter(b, k: dict, belopp: Decimal) -> list[tuple[str, Decimal]]:
 
 def ren_meta(e) -> dict:
     return {k: v for k, v in e.meta.items()
-            if k not in ("filename", "lineno", "forslag", "uppfoljning", "parkerad", "parkerad_anledning", "kvittar", "kvittad", "bokford")
+            if k not in ("filename", "lineno", "forslag", "uppfoljning", "parkerad", "parkerad_anledning", "hoppad", "kvittar", "kvittad", "bokford")
             and not k.startswith("__")}
 
 

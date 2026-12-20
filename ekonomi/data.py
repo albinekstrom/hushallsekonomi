@@ -252,7 +252,7 @@ class Bok:
                 "valuta": e.meta.get("valuta", ""), "belopp": float(belopp), "belopp_text": sek(belopp, 2),
                 "bank": self.bankkonton().get(bp.account, bp.account), "kort": kort,
                 "konto": f.konto, "delning": f.delning, "kalla": f.kalla, "sakerhet": f.sakerhet, "liknande": liknande,
-                "notering": e.narration or "",
+                "notering": e.narration or "", "hoppad": e.meta.get("hoppad", ""),
                 "kandidater": kvittning.for_webben(kandidater), "kvitta": forval,
                 "tillbaka": float(tillbaka), "hela_text": sek(abs(hela), 2), **({"delar": delar} if delar else {}),
                 **({"andras": True, "bankmanad": e.meta.get("bankdatum", str(e.date))[:7]} if andra_id else {}),
@@ -261,7 +261,7 @@ class Bok:
 
         def ordning(r):
             sakert = sakert_forslag(r)
-            return (0 if sakert else 1, rang.get(r["kalla"], 5), -r["sakerhet"], r["datum"])
+            return (r["hoppad"], 0 if sakert else 1, rang.get(r["kalla"], 5), -r["sakerhet"], r["datum"])
 
         return sorted(ut, key=ordning)
 
@@ -409,6 +409,30 @@ class Bok:
                 bok.lagg_till_meta(fil, rad, "parkerad_anledning", anledning.strip())
             bok.lagg_till_meta(fil, rad, "parkerad", dt.date.today().isoformat())
             self.ladda(tvinga=True)
+
+    def hoppa_over(self, id_: str) -> None:
+        """Lägg kortet sist i Granska. Det ligger kvar där tills det granskas, även efter omladdning."""
+        with self._lock:
+            self.ladda()
+            e = self.hitta(id_)
+            if e.flag != bok.FLAGGA_GRANSKA:
+                return
+            bok.ta_bort_meta(Path(e.meta["filename"]), e.meta["lineno"], "hoppad")
+            self.ladda(tvinga=True)
+            e = self.hitta(id_)
+            bok.lagg_till_meta(Path(e.meta["filename"]), e.meta["lineno"], "hoppad", dt.datetime.now().isoformat())
+            self.ladda(tvinga=True)
+
+    def senast_inlast(self) -> list[dict]:
+        """Senaste transaktionen per bankkonto, så att det syns om ett köp kan saknas än."""
+        sist: dict[str, dt.date] = {}
+        for e in self.tx():
+            if "id" in e.meta:
+                konto = self.bankpost(e).account
+                dag = dt.date.fromisoformat(str(e.meta.get("bankdatum", e.date)))
+                sist[konto] = max(dag, sist.get(konto, dag))
+        namn = self.bankkonton()
+        return [{"namn": namn[k], "datum": d.isoformat()} for k, d in sorted(sist.items(), key=lambda x: x[1]) if k in namn]
 
     def ta_upp(self, id_: str) -> None:
         with self._lock:

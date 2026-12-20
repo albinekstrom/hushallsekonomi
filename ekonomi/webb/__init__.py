@@ -134,7 +134,7 @@ def skapa_app(rot: Path, fava_url: str | None = None) -> Flask:
     @app.get("/api/granska")
     def api_granska():
         return ok(kort=b.att_granska(request.args.get("manad") or None, request.args.get("andra") or None),
-                  kategorier=b.kategorier(), manader=b.bokforingsmanader(), parkerade=b.parkerade())
+                  kategorier=b.kategorier(), manader=b.bokforingsmanader(), parkerade=b.parkerade(), inlast=b.senast_inlast())
 
     @app.post("/api/godkann")
     def api_godkann():
@@ -181,6 +181,11 @@ def skapa_app(rot: Path, fava_url: str | None = None) -> Flask:
             b.ta_upp(d["id"])
         else:
             b.parkera(d["id"], d.get("anledning", ""))
+        return ok()
+
+    @app.post("/api/hoppa")
+    def api_hoppa():
+        b.hoppa_over(request.get_json()["id"])
         return ok()
 
     @app.post("/api/angra")
