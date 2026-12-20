@@ -235,3 +235,12 @@ def test_parkerat_kop_tas_upp_nar_en_del_kvittas(b):
     assert kort(b, "k1")["belopp"] == -900
     b.angra("i1", gammal)
     assert filtext(b) == fore
+
+
+def test_ogranskad_fran_transaktioner_oppnas_i_kon(b):
+    from ekonomi.webb import skapa_app
+    rad(b, "k1", 1, "PUBEN", -100)
+    rad(b, "k2", 2, "PUBEN", -100, ("Utgifter:Mat", 100), flagga="*")
+    c = skapa_app(b.rot).test_client()
+    assert c.get("/granska?andra=k1&manad=2026-11").location.endswith("/granska?id=k1")
+    assert c.get("/granska?andra=k2&manad=2026-11").status_code == 200  # redan bokförd: ändra som vanligt

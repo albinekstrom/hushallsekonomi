@@ -6,7 +6,7 @@ import datetime as dt
 import re
 from pathlib import Path
 
-from flask import Flask, jsonify, redirect, render_template, request
+from flask import Flask, jsonify, redirect, render_template, request, url_for
 from werkzeug.exceptions import HTTPException
 
 from .. import kvittning
@@ -73,6 +73,9 @@ def skapa_app(rot: Path, fava_url: str | None = None) -> Flask:
     @app.get("/granska")
     def granska():
         ym = request.args.get("manad") or ""
+        # Öppnad från Transaktioner men inte granskad än: visa den först i den vanliga kön, där det går att hoppa över.
+        if (andra := request.args.get("andra")) and any(k["id"] == andra for k in b.att_granska()):
+            return redirect(url_for("granska", id=andra))
         return render_template("granska.html", delningar=delningar(b.cfg), partner={"namn": b.cfg.partner.namn, "andel": round(b.cfg.partner.andel * 100)} if b.cfg.partner else None,
                                ym=ym, manadsnamn=b.manadsnamn(ym) if ym else "", andra=request.args.get("andra") or "")
 
